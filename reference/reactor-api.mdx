@@ -1,0 +1,276 @@
+---
+title: "@powerhousedao/reactor-api: GraphQL server reference"
+description: "API reference for reactor-api: the initializeAndStartAPI() function, Options type, authentication config, GraphQL endpoints, and IPackageLoader interface."
+---
+
+`@powerhousedao/reactor-api` wraps a Reactor with a production-ready HTTP server. It exposes a GraphQL endpoint via Apollo Server on an Express adapter, handles authentication middleware, manages document model packages loaded at runtime, and integrates with the analytics engine and relational database. You start the server with a single async function call.
+
+## Installation
+
+<CodeGroup>
+
+```bash npm
+npm install @powerhousedao/reactor-api
+```
+
+```bash pnpm
+pnpm add @powerhousedao/reactor-api
+```
+
+```bash yarn
+yarn add @powerhousedao/reactor-api
+```
+
+</CodeGroup>
+
+## Quick start
+
+```typescript
+import { initializeAndStartAPI } from "@powerhousedao/reactor-api";
+import { ReactorClientBuilder } from "@powerhousedao/reactor";
+
+const { client, syncManager } = await initializeAndStartAPI(
+  async (documentModels) => {
+    return new ReactorClientBuilder()
+      .withDocumentModels(documentModels)
+      .build();
+  },
+  {
+    port: 4000,
+    dbPath: "./data",
+    auth: {
+      enabled: true,
+      admins: ["0xYourAdminAddress"],
+    },
+  },
+  processorApp,
+);
+```
+
+## initializeAndStartAPI
+
+`initializeAndStartAPI` is the recommended entry point. It loads configured packages first, passes the resolved document models to your `clientInitializer` callback, then starts the HTTP server.
+
+```typescript
+async function initializeAndStartAPI(
+  clientInitializer: (
+    documentModels: DocumentModelModule[]
+  ) => Promise<ReactorClientModule>,
+  options: Options,
+  processorApp: ProcessorApp,
+): Promise<API & {
+  client: IReactorClient;
+  syncManager: ISyncManager;
+  documentModelRegistry: IDocumentModelRegistry;
+}>
+```
+
+<ParamField path="body.clientInitializer" type="(documentModels: DocumentModelModule[]) => Promise<ReactorClientModule>" required>
+  Callback that receives the loaded document models and returns a configured `ReactorClientModule`. Use `ReactorClientBuilder` inside this callback.
+</ParamField>
+
+<ParamField path="body.options" type="Options" required>
+  Server configuration. See the [Options type](#options-type) section below.
+</ParamField>
+
+<ParamField path="body.processorApp" type="ProcessorApp" required>
+  Processor host context passed to processor factories. Contains the relational database and analytics store references.
+</ParamField>
+
+The function returns:
+
+<ResponseField name="httpAdapter" type="IHttpAdapter">
+  The underlying Express HTTP adapter. Use it to register custom routes.
+</ResponseField>
+
+<ResponseField name="graphqlManager" type="GraphQLManager">
+  Manages Apollo Server, subgraph registration, and schema composition.
+</ResponseField>
+
+<ResponseField name="packages" type="IPackageManager">
+  The runtime package manager. Subscribe to document model and subgraph changes.
+</ResponseField>
+
+<ResponseField name="client" type="IReactorClient">
+  The reactor client for executing document actions and queries.
+</ResponseField>
+
+<ResponseField name="syncManager" type="ISyncManager">
+  The synchronization manager for managing remote channels.
+</ResponseField>
+
+<ResponseField name="documentModelRegistry" type="IDocumentModelRegistry">
+  Registry of all loaded document model modules.
+</ResponseField>
+
+## Options type
+
+```typescript
+type Options = {
+  port?: number;
+  dbPath: string | undefined;
+  client?: PGlite | Pool;
+  configFile?: string;
+  packages?: string[];
+  auth?: {
+    enabled: boolean;
+    admins: string[];
+  };
+  https?:
+    | { keyPath: string; certPath: string }
+    | boolean;
+  packageLoaders?: IPackageLoader[];
+  processors?: Record<string, ProcessorInitializer[]>;
+  mcp?: boolean;
+};
+```
+
+<ParamField path="body.port" type="number" default="4000">
+  Port the HTTP server listens on.
+</ParamField>
+
+<ParamField path="body.dbPath" type="string" required>
+  Path for the PGlite database file. Pass `undefined` to use an in-memory database.
+</ParamField>
+
+<ParamField path="body.client" type="PGlite | Pool">
+  Supply an existing PGlite or `pg.Pool` instance instead of creating one from `dbPath`.
+</ParamField>
+
+<ParamField path="body.configFile" type="string">
+  Path to a Powerhouse config file. When provided, `auth` settings and `packages` are read from this file. Options passed directly take precedence.
+</ParamField>
+
+<ParamField path="body.packages" type="string[]">
+  npm package names to load as document model packages on startup.
+</ParamField>
+
+<ParamField path="body.auth" type="object">
+  Authentication configuration. See [Auth config](#auth-config) below.
+</ParamField>
+
+<ParamField path="body.https" type="object | boolean">
+  Enable HTTPS. Pass `true` to use auto-generated certificates, or an object with `keyPath` and `certPath` for custom certificates. See [HTTPS config](#https-config) below.
+</ParamField>
+
+<ParamField path="body.packageLoaders" type="IPackageLoader[]">
+  Custom package loader implementations. Defaults to `[new ImportPackageLoader()]`.
+</ParamField>
+
+<ParamField path="body.processors" type="Record<string, ProcessorInitializer[]>">
+  Map of package name to processor initializer functions. Processors are registered before the server starts accepting requests.
+</ParamField>
+
+<ParamField path="body.mcp" type="boolean" default="true">
+  Enable the Model Context Protocol server at `/mcp`. Exposes reactor operations to AI clients.
+</ParamField>
+
+## Auth config
+
+When `auth.enabled` is `true`, every GraphQL request must include a valid JWT bearer token. The token identifies the caller's Ethereum address, which is matched against the `admins` list.
+
+```typescript
+auth: {
+  enabled: true,
+  admins: ["0xAbCd..."],
+}
+```
+
+<ParamField path="body.auth.enabled" type="boolean" required>
+  Turns authentication middleware on or off.
+</ParamField>
+
+<ParamField path="body.auth.admins" type="string[]" required>
+  Ethereum addresses (lowercased) that are granted admin access. Addresses are matched case-insensitively.
+</ParamField>
+
+<Note>
+  The `USERS`, `GUESTS`, and `FREE_ENTRY` environment variables are deprecated. Document access control is now managed per-document through the `DocumentProtection` system. Set `DEFAULT_PROTECTION=true` to enable strict mode globally.
+</Note>
+
+Environment variables that override the programmatic config at startup:
+
+| Variable | Description |
+|---|---|
+| `AUTH_ENABLED` | `"true"` or `"false"` — overrides `auth.enabled` |
+| `ADMINS` | Comma-separated admin addresses — overrides `auth.admins` |
+| `DEFAULT_PROTECTION` | `"true"` enables default document protection for all new documents |
+| `SKIP_CREDENTIAL_VERIFICATION` | `"true"` disables JWT signature checks (development only) |
+| `DOCUMENT_PERMISSIONS_ENABLED` | `"true"` activates per-document permission enforcement |
+
+## HTTPS config
+
+Pass an object with paths to your TLS key and certificate files:
+
+```typescript
+https: {
+  keyPath: "./certs/server.key",
+  certPath: "./certs/server.crt",
+}
+```
+
+Or pass `true` to use auto-generated self-signed certificates (development only).
+
+<ParamField path="body.https.keyPath" type="string" required>
+  Absolute or relative path to the PEM-encoded private key file.
+</ParamField>
+
+<ParamField path="body.https.certPath" type="string" required>
+  Absolute or relative path to the PEM-encoded certificate file.
+</ParamField>
+
+## GraphQL endpoints
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/graphql` | Execute GraphQL operations (queries, mutations, subscriptions over HTTP) |
+| `GET` | `/explorer` | Interactive GraphQL playground (Apollo Sandbox) |
+| `GET` | `/explorer/:endpoint` | Playground pointed at a specific subgraph endpoint |
+| `GET` | `/graphql/subscriptions` | WebSocket endpoint for GraphQL subscriptions |
+| `GET` | `/health` | Returns `200 OK` — use for load balancer health checks |
+| `GET/POST` | `/mcp` | Model Context Protocol endpoint (when `mcp: true`) |
+
+The GraphQL and HTTP layers are decoupled behind `IGatewayAdapter` and `IHttpAdapter` interfaces, making it straightforward to swap the underlying HTTP framework or GraphQL engine without touching application logic.
+
+## IPackageLoader interface
+
+Implement `IPackageLoader` to support custom package sources such as local file paths, private registries, or CDN URLs.
+
+```typescript
+interface IPackageLoader {
+  name: string;
+
+  loadDocumentModels(
+    identifier: string,
+    immediate?: boolean,
+  ): Promise<DocumentModelModule[]>;
+
+  loadSubgraphs(
+    identifier: string,
+    immediate?: boolean,
+  ): Promise<SubgraphClass[]>;
+
+  loadProcessors(
+    identifier: string,
+    immediate?: boolean,
+  ): Promise<ProcessorFactoryBuilder | null>;
+}
+```
+
+<ParamField path="body.name" type="string" required>
+  A unique identifier for this loader used in log messages.
+</ParamField>
+
+<ParamField path="body.loadDocumentModels" type="function" required>
+  Resolves a package identifier to an array of `DocumentModelModule` objects.
+</ParamField>
+
+<ParamField path="body.loadSubgraphs" type="function" required>
+  Resolves a package identifier to an array of Apollo subgraph classes.
+</ParamField>
+
+<ParamField path="body.loadProcessors" type="function" required>
+  Resolves a package identifier to a `ProcessorFactoryBuilder`, or `null` if the package contains no processors.
+</ParamField>
+
+To support hot-reload on file changes, implement the optional `ISubscribablePackageLoader` interface which adds `onDocumentModelsChange`, `onSubgraphsChange`, and `onProcessorsChange` callbacks.

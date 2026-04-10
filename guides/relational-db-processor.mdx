@@ -1,0 +1,320 @@
+---
+title: "Build relational database processors"
+description: "Generate processors that maintain a relational database view of your document state, enabling rich SQL queries with Powerhouse's relational DB system."
+---
+
+A relational database processor maintains a persistent, queryable SQL view of your document state. Each time a document operation is committed, the processor updates one or more relational tables so that external services, dashboards, and APIs can query processed data with standard SQL — without having to replay the full operation history. Powerhouse provides a `RelationalDbProcessor` base class that abstracts database initialization, connection management, and migration execution, so you can focus on business logic rather than infrastructure.
+
+## How it works
+
+The `RelationalDbProcessor` base class implements `IProcessor` and handles:
+
+- Initializing the database connection on first use
+- Running project-level migrations automatically on startup
+- Exposing a typed `getDb()` method that returns a `PowerhouseDB<TDatabase>` (a [Kysely](https://kysely.dev/) instance) scoped to your schema
+- Calling `onDisconnect` to release resources when the processor is unregistered
+
+You extend the base class and implement `onStrands` with your document-specific logic:
+
+```typescript
+import { RelationalDbProcessor } from '@powerhousedao/reactor';
+import type { InternalTransmitterUpdate } from 'document-drive';
+import type { PHDocument } from 'document-model';
+import type { Database } from './schema.js';
+
+export class SearchIndexerProcessor extends RelationalDbProcessor<Database> {
+  async onStrands<TDocument extends PHDocument>(
+    strands: InternalTransmitterUpdate<TDocument>[],
+  ): Promise<void> {
+    const db = await this.getDb();
+    // Focus on business logic, not database setup
+    for (const strand of strands) {
+      for (const operation of strand.operations) {
+        if (operation.type === 'UPDATE_CONTENT') {
+          await db
+            .insertInto('search_index')
+            .values({
+              id: crypto.randomUUID(),
+              document_id: strand.documentId,
+              content: (operation.input as any).content,
+              created_at: new Date(),
+            })
+            .onConflict((oc) => oc.column('document_id').doUpdateSet({
+              content: (operation.input as any).content,
+            }))
+            .execute();
+        }
+      }
+    }
+  }
+}
+```
+
+## Core interfaces and types
+
+The following types are exported from `@powerhousedao/reactor`:
+
+```typescript
+// The contract every processor must satisfy
+interface IProcessor {
+  onStrands<TDocument extends PHDocument>(
+    strands: InternalTransmitterUpdate<TDocument>[],
+  ): Promise<void>;
+  onDisconnect(): Promise<void>;
+}
+
+// Base class for relational database processors
+abstract class RelationalDbProcessor<TDatabase = any> implements IProcessor {
+  constructor(
+    protected _namespace: string,
+    protected _filter: RelationalDbProcessorFilter,
+    protected relationalDb: IRelationalDb<TDatabase>,
+  );
+
+  // Returns a Kysely instance scoped to TDatabase
+  protected async getDb(): Promise<PowerhouseDB<TDatabase>>;
+
+  // Verify a table exists as a health check
+  protected async healthCheck(tableName: string): Promise<boolean>;
+}
+
+// PowerhouseDB is a Kysely instance
+type PowerhouseDB<TDatabase = any> = Kysely<TDatabase>;
+
+// Factory helpers from @powerhousedao/reactor
+type ProcessorFactory = (driveId: string) => ProcessorRecord[];
+type ProcessorRecord = { processor: IProcessor; filter: ListenerFilter };
+```
+
+The `IRelationalDb` interface is provided by `createRelationalDb`, a factory function also exported from `@powerhousedao/reactor`:
+
+```typescript
+import { createRelationalDb } from '@powerhousedao/reactor';
+
+const relationalDb = createRelationalDb({
+  dbPath: './data/my-processor.db',
+  migrations: [
+    () => import('./migrations/001-initial-schema.js'),
+  ],
+});
+```
+
+## Generating a relational DB processor
+
+```bash
+ph generate --processor SearchIndexer --processor-type relational-db
+```
+
+You can also pass document type constraints at generation time:
+
+```bash
+ph generate --processor SearchIndexer \
+  --processor-type relational-db \
+  --document-types "sky/atlas-scope,sky/atlas-foundation"
+```
+
+The generator creates:
+
+```
+processors/
+├── index.ts                        # processorFactory (created if absent)
+└── search-indexer/
+    ├── index.ts                    # RelationalDbProcessor subclass
+    ├── schema.ts                   # TypeScript database schema interface
+    └── migrations/
+        └── 001-initial-schema.ts  # First migration
+```
+
+Use `--schema-file` and `--migration-file` to override the default output paths:
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--schema-file <path>` | Output path for the schema file | `./schema.ts` |
+| `--migration-file <path>` | Output path for the first migration file | `./migrations/001-initial-schema.ts` |
+
+## Schema and migration files
+
+### Defining the schema
+
+The generated `schema.ts` defines a TypeScript interface that describes your database tables. Kysely uses this interface to provide type-safe query building at compile time:
+
+```typescript
+// processors/search-indexer/schema.ts
+export interface Database {
+  search_index: SearchIndexTable;
+}
+
+interface SearchIndexTable {
+  id: string;
+  document_id: string;
+  content: string;
+  created_at: Date;
+}
+```
+
+Add new tables to this interface as your processor grows. Kysely will enforce correct column names and value types in every query.
+
+### Writing migrations
+
+Migrations use the same `PowerhouseDB` type alias, which is just a Kysely instance:
+
+```typescript
+// processors/search-indexer/migrations/001-initial-schema.ts
+import type { PowerhouseDB } from '@powerhousedao/reactor';
+
+export async function up(db: PowerhouseDB<any>): Promise<void> {
+  await db.schema
+    .createTable('search_index')
+    .ifNotExists()
+    .addColumn('id', 'text', (col) => col.primaryKey())
+    .addColumn('document_id', 'text', (col) => col.notNull())
+    .addColumn('content', 'text', (col) => col.notNull())
+    .addColumn('created_at', 'timestamp', (col) => col.notNull())
+    .execute();
+
+  await db.schema
+    .createIndex('search_index_document_id_idx')
+    .on('search_index')
+    .column('document_id')
+    .execute();
+}
+
+export async function down(db: PowerhouseDB<any>): Promise<void> {
+  await db.schema.dropTable('search_index').execute();
+}
+```
+
+Migrations are discovered automatically by the base class and applied in order at startup. You never call them manually.
+
+## Registering the processor
+
+The generated `processors/index.ts` exports a `processorFactory` that wires the processor to the relational database:
+
+```typescript
+import { createRelationalDb, ProcessorRecord } from '@powerhousedao/reactor';
+import { SearchIndexerProcessor } from './search-indexer/index.js';
+import * as migration001 from './search-indexer/migrations/001-initial-schema.js';
+
+export const processorFactory =
+  (module: any) =>
+  (driveId: string): ProcessorRecord[] => {
+    const relationalDb = createRelationalDb({
+      dbPath: `./data/search-indexer-${driveId}.db`,
+      migrations: [() => Promise.resolve(migration001)],
+    });
+
+    return [
+      {
+        processor: new SearchIndexerProcessor(
+          'search-indexer',        // namespace
+          {                         // filter
+            branch: ['main'],
+            documentId: ['*'],
+            scope: ['global'],
+            documentType: ['sky/atlas-scope'],
+          },
+          relationalDb,
+        ),
+        filter: {
+          branch: ['main'],
+          documentId: ['*'],
+          scope: ['global'],
+          documentType: ['sky/atlas-scope'],
+        },
+      },
+    ];
+  };
+```
+
+<Note>
+The `filter` on the `ProcessorRecord` and the `_filter` passed to the constructor serve different roles. The `ProcessorRecord.filter` controls which strands Switchboard delivers to `onStrands`. The constructor filter is used internally by the base class for health-check and namespace scoping.
+</Note>
+
+## Querying the relational view
+
+Once the processor has populated your tables, you can query them directly with Kysely or expose them through a subgraph / GraphQL resolver.
+
+<CodeGroup>
+```typescript Kysely query
+import { createRelationalDb } from '@powerhousedao/reactor';
+import type { Database } from './processors/search-indexer/schema.js';
+
+const db = await relationalDb.getDb<Database>();
+
+const results = await db
+  .selectFrom('search_index')
+  .select(['document_id', 'content', 'created_at'])
+  .where('content', 'like', '%climate%')
+  .orderBy('created_at', 'desc')
+  .limit(20)
+  .execute();
+```
+
+```typescript Subgraph resolver
+// Using the relational DB inside a Switchboard subgraph resolver
+export const resolvers = {
+  Query: {
+    searchDocuments: async (_: unknown, { query }: { query: string }, { db }: Context) => {
+      return db
+        .selectFrom('search_index')
+        .select(['document_id', 'content'])
+        .where('content', 'like', `%${query}%`)
+        .execute();
+    },
+  },
+};
+```
+</CodeGroup>
+
+## Data flow
+
+```
+Document Drive
+      │ operations + metadata
+      ▼
+Processor Filter
+      │ matching strands only
+      ▼
+RelationalDbProcessor.onStrands()
+      │ business logic
+      ▼
+PowerhouseDB (Kysely)
+      │ SQL writes
+      ▼
+Persistent Storage (SQLite / Postgres)
+```
+
+## Running with Switchboard
+
+Start Switchboard to activate your processors:
+
+```bash
+# Development mode — loads local package including processors/index.ts
+ph switchboard --dev
+
+# Or start the full Vetra environment (Switchboard + Connect Studio)
+ph vetra --watch
+```
+
+Run pending migrations and exit without starting the server:
+
+```bash
+ph switchboard --migrate
+```
+
+Check migration status:
+
+```bash
+ph switchboard --migrate-status
+```
+
+<Warning>
+Each processor namespace must be unique within a project. Using the same namespace for two processors targeting the same database will cause migration conflicts at startup.
+</Warning>
+
+## Security considerations
+
+- Each project uses a separate database instance, isolating processor data from other projects.
+- Processors should follow the principle of least privilege: only access the tables they created.
+- All database connections support TLS encryption. Configure your connection string accordingly in production deployments.
+- Input from document operations is validated by the document model's reducer before it reaches the processor, but you should still sanitize data before writing it to relational tables.

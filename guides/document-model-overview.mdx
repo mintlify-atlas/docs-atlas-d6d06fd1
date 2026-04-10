@@ -1,0 +1,191 @@
+---
+title: "Document models: structure, state, and operations overview"
+description: "Learn how Powerhouse document models work: schema-first design, state containers, operation-based mutations, and the base document actions."
+---
+
+A document model in Powerhouse is the fundamental unit of data in the system. Every piece of content — a budget statement, a to-do list, a chatroom thread — is a document model: a self-contained combination of a typed state schema, a set of operations that can mutate that state, and a pure reducer function that enforces every transition. Because all state changes flow through the reducer as recorded operations, you get an append-only audit trail for free, and features like undo, redo, and time travel come built-in.
+
+## What a document model is
+
+Every document model has three parts that work together:
+
+- **Schema** — a GraphQL SDL definition that describes the exact shape of the document's data (`global` state) and the inputs accepted by each operation.
+- **Reducer** — a pure function `(state, action) => newState` that applies one operation at a time. The Powerhouse runtime calls this function whenever an operation is dispatched.
+- **Actions** — typed action creator functions generated from the schema. Instead of constructing raw JSON objects you call `addTodoItem({ text: "Buy milk" })` and get a correctly structured action back.
+
+Together these three pieces make up a `DocumentModelModule`, the object your package exports:
+
+```typescript
+import type { DocumentModelModule } from "@powerhousedao/document-model";
+
+export const TodoList: DocumentModelModule<TodoListPHState> = {
+  version: 1,
+  reducer,
+  actions,
+  utils,
+  documentModel: createState(defaultBaseState(), documentModelGlobalState),
+};
+```
+
+## The PHDocument structure
+
+When Powerhouse creates a document instance it wraps your state in a standard envelope called `PHDocument`. You never construct this directly — `utils.createDocument()` does it for you — but understanding the fields helps when you read document objects in reducers or tests:
+
+```javascript
+{
+  header: {
+    name: "SES 2023-01 expense report",   // human-readable label
+    documentType: "powerhouse/budget-statement", // unique type identifier
+    revision: 4,                           // total operations applied
+    created: "2023-02-05T12:15:01Z",
+    lastModified: "2023-02-05T12:15:01Z",
+  },
+  state: {
+    global: { /* your document-specific data */ },
+    local:  { /* ephemeral UI state, not synced */ },
+  },
+  operations: { global: [], local: [] }, // append-only operation log
+  initialState: { global: {}, local: {} },
+  clipboard: [],                         // cut operations waiting to be redone
+}
+```
+
+| Field | Description |
+|---|---|
+| `header.name` | Mutable display name, changed by the `SET_NAME` action |
+| `header.documentType` | Immutable type string set at creation (e.g. `"powerhouse/todo-list"`) |
+| `header.revision` | Increments by one for every operation applied |
+| `header.created` / `lastModified` | ISO timestamps managed by the base reducer |
+| `state.global` | Your document's authoritative data, synced across peers |
+| `state.local` | Per-client ephemeral state, never replicated |
+| `operations` | The immutable event log — the source of truth for replay |
+
+## Base document actions
+
+Every document model automatically inherits four base actions from the Powerhouse runtime. You do not need to declare these in your schema.
+
+<AccordionGroup>
+  <Accordion title="SET_NAME">
+    Renames the document. The new name is stored in `header.name`.
+
+    ```javascript
+    import { setName } from "@powerhousedao/document-model";
+
+    document = reducer(document, setName("March report"));
+    ```
+  </Accordion>
+  <Accordion title="UNDO">
+    Cancels the last _n_ operations (default 1). Undone operations move to `clipboard` so they can be redone.
+
+    ```javascript
+    import { undo } from "@powerhousedao/document-model";
+
+    document = reducer(document, undo(1));
+    ```
+  </Accordion>
+  <Accordion title="REDO">
+    Re-applies the last _n_ undone operations from `clipboard` (default 1).
+
+    ```javascript
+    import { redo } from "@powerhousedao/document-model";
+
+    document = reducer(document, redo(1));
+    ```
+  </Accordion>
+  <Accordion title="PRUNE">
+    Collapses a range of operations in the log into a single `LOAD_STATE` snapshot. This keeps the operation history from growing unbounded in long-lived documents. The range follows the same semantics as JavaScript's `Array.prototype.slice`.
+
+    ```javascript
+    import { prune } from "@powerhousedao/document-model";
+
+    // Collapse the first 50 operations into one LOAD_STATE
+    document = reducer(document, prune(0, 50));
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Functional vs object-oriented API
+
+Powerhouse exposes two styles for working with documents. Both use the same underlying reducer — the OO wrapper just holds the document reference for you.
+
+### Functional API
+
+Explicit and well-suited to server-side code, tests, and anywhere you manage document state yourself:
+
+```javascript
+import { actions, reducer, utils } from "@powerhousedao/document-model/todo-list";
+
+// Create a blank document
+let doc = utils.createDocument({ state: { global: { items: [] } } });
+
+// Dispatch an operation
+doc = reducer(doc, actions.addTodoItem({ text: "Buy milk" }));
+
+// doc.header.revision === 1
+// doc.state.global.items.length === 1
+```
+
+### Object-oriented API via PHDocumentController
+
+`PHDocumentController` wraps the functional API and exposes every action as a method. It also lets you register change listeners:
+
+```typescript
+import { PHDocumentController } from "@powerhousedao/document-model";
+import { todoListModule } from "./document-models/todo-list";
+
+const TodoListController = PHDocumentController.forDocumentModel(todoListModule);
+
+const ctrl = new TodoListController();
+
+// Methods are generated dynamically from the module's actions
+ctrl.addTodoItem({ text: "Buy milk" });
+ctrl.updateTodoItem({ id: "abc", checked: true });
+
+// Subscribe to changes
+const unsubscribe = ctrl.onChange(({ document }) => {
+  console.log("revision:", document.header.revision);
+});
+```
+
+<Note>
+  The object-oriented API is built on top of `forDocumentModel`, a static factory that creates a typed subclass at runtime. You rarely need to extend `PHDocumentController` yourself.
+</Note>
+
+## Model lifecycle
+
+Here is how a document model moves from specification to running code:
+
+```
+GraphQL SDL schema
+        │
+        ▼
+  ph generate           ← codegen reads your .phd spec file
+        │
+        ▼
+  gen/types.ts          ← TypeScript interfaces for state + inputs
+  gen/creators.ts       ← typed action creator functions
+  gen/reducer.ts        ← reducer interface (you implement the stubs)
+        │
+        ▼
+  src/reducers/*.ts     ← YOU fill in the pure-function logic here
+        │
+        ▼
+  DocumentModelModule   ← exported { version, reducer, actions, utils }
+        │
+        ▼
+  Powerhouse Reactor    ← hosts documents, applies operations, syncs peers
+```
+
+## How document models are packaged and distributed
+
+A complete document model ships as a single npm package. The package exports the `DocumentModelModule` (or an array of versioned modules plus an upgrade manifest) alongside any React editors and processors. When `ph install` adds it to a project, Connect Studio and Switchboard automatically discover and load the document type.
+
+```typescript
+// Minimal package entry point
+export { TodoList } from "./document-models/todo-list/module.js";
+export { TodoListEditor } from "./editors/todo-list-editor/index.js";
+```
+
+<Tip>
+  Keep the `gen/` directory out of version control patterns that trigger manual edits — its contents are regenerated each time you run `ph generate`. Only commit files under `src/` where you write custom logic.
+</Tip>

@@ -1,0 +1,282 @@
+---
+title: "document-model package: PHDocument and base actions"
+description: "Full API reference for the document-model package: PHDocument structure, base actions (SET_NAME, UNDO, REDO, PRUNE), functional and OO usage patterns."
+---
+
+The `document-model` package is the foundation of the Powerhouse framework. It defines the `PHDocument` structure, the base reducer and action system, and the two usage patterns — functional and object-oriented — that all document model implementations build on. Every other Powerhouse package depends on the contracts exported here.
+
+## Installation
+
+<CodeGroup>
+
+```bash npm
+npm install document-model
+```
+
+```bash pnpm
+pnpm add document-model
+```
+
+```bash yarn
+yarn add document-model
+```
+
+</CodeGroup>
+
+## PHDocument structure
+
+A `PHDocument<TState>` is the core data envelope shared by every document type in the Powerhouse ecosystem. It has a typed `header`, a generic `state` (split into `global` and `local` slices), an immutable `operations` log, and a `clipboard` for undo/redo. You interact with it through `reducer` and action creators — never by mutating these fields directly.
+
+```typescript
+type PHDocument<TState extends PHBaseState = PHBaseState> = {
+  header: PHDocumentHeader;
+  state: TState;
+  initialState: TState;
+  operations: DocumentOperations;
+  clipboard: Operation[];
+};
+
+type PHDocumentHeader = {
+  id: string;                // immutable Ed25519 signature-based ID
+  documentType: string;      // namespaced type, e.g. "powerhouse/todo-list"
+  createdAtUtcIso: string;   // creation timestamp (UTC ISO 8601)
+  slug: string;              // human-readable URL slug
+  name: string;              // mutable display name
+  branch: string;            // branch name (default: "main")
+  sig: PHDocumentSignatureInfo;
+};
+
+type PHBaseState = {
+  global: Record<string, unknown>;
+  local: Record<string, unknown>;
+};
+```
+
+Example document header at rest:
+
+```json
+{
+  "header": {
+    "id": "did:key:z6Mk...",
+    "documentType": "powerhouse/budget-statement",
+    "createdAtUtcIso": "2023-02-05T12:15:01Z",
+    "slug": "ses-2023-01",
+    "name": "SES 2023-01 expense report",
+    "branch": "main"
+  },
+  "state": {
+    "global": {},
+    "local": {}
+  }
+}
+```
+
+## Architecture
+
+The package follows the [Flux architecture](https://facebookarchive.github.io/flux/) pattern. All state changes flow through a pure reducer function:
+
+```typescript
+const nextState = reducer(currentState, action);
+```
+
+An action is a plain JSON object with a `type` string and an `input` payload:
+
+```typescript
+{
+  type: "SET_NAME",
+  input: { name: "March report" }
+}
+```
+
+The operations history is preserved so that `UNDO`, `REDO`, and `PRUNE` can manipulate it at any time.
+
+## Functional API
+
+Import the base action creators from `document-model` and compose them with your document model's reducer:
+
+```typescript
+import { documentModelDocumentModelModule } from "document-model";
+
+const { reducer, actions, utils } = documentModelDocumentModelModule;
+
+// Create an initial document
+let doc = utils.createDocument({ global: { id: "my-model" } });
+
+// Apply base actions
+import { setName, undo, redo, prune } from "@powerhousedao/shared/document-model";
+
+doc = reducer(doc, setName("March report"));
+doc = reducer(doc, undo());
+doc = reducer(doc, redo());
+```
+
+For your custom document models, import `reducer` and `actions` from the generated module:
+
+```typescript
+import { reducer, actions, utils } from "./document-models/todo-list";
+
+let doc = utils.createDocument();
+doc = reducer(doc, actions.addTodoItem({ text: "Buy milk" }));
+```
+
+## Object-oriented API
+
+Use `PHDocumentController.forDocumentModel(module)` to create a typed subclass that exposes every action as a method. The instance manages its own document state internally.
+
+```typescript
+import { PHDocumentController } from "document-model";
+import { todoListModule } from "./document-models/todo-list";
+
+const TodoListController = PHDocumentController.forDocumentModel(todoListModule);
+
+const ctrl = new TodoListController();
+ctrl.addTodoItem({ text: "Buy milk" });
+ctrl.updateTodoItem({ id: "abc", checked: true });
+
+// Subscribe to changes
+const unsubscribe = ctrl.onChange(({ document }) => {
+  console.log("revision:", document.header.name);
+});
+```
+
+## Base document actions
+
+The base reducer handles four built-in actions. Document-model-specific reducers are wrapped by the base reducer automatically.
+
+### SET_NAME
+
+Renames the document.
+
+<ParamField path="body.name" type="string" required>
+  New name for the document.
+</ParamField>
+
+```typescript
+setName(name: string): BaseAction
+```
+
+```typescript
+doc = reducer(doc, setName("Q1 budget"));
+```
+
+### UNDO
+
+Reverses the last _n_ operations.
+
+<ParamField path="body.count" type="number" default="1">
+  Number of operations to revert. Defaults to `1`.
+</ParamField>
+
+```typescript
+undo(count?: number): BaseAction
+```
+
+```typescript
+doc = reducer(doc, undo());      // revert last operation
+doc = reducer(doc, undo(3));     // revert last 3 operations
+```
+
+### REDO
+
+Re-applies the last _n_ undone operations.
+
+<ParamField path="body.count" type="number" default="1">
+  Number of undo operations to re-apply. Defaults to `1`.
+</ParamField>
+
+```typescript
+redo(count?: number): BaseAction
+```
+
+```typescript
+doc = reducer(doc, redo());
+```
+
+### PRUNE
+
+Collapses a slice of the operations history into a single `LOAD_STATE` operation, keeping the log smaller.
+
+Selection follows the same semantics as [`Array.prototype.slice`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/slice): `start` is inclusive, `end` is exclusive, and both accept negative indices.
+
+<ParamField path="body.start" type="number">
+  Start index (inclusive). Omit to start from the beginning.
+</ParamField>
+
+<ParamField path="body.end" type="number">
+  End index (exclusive). Omit to prune to the end.
+</ParamField>
+
+```typescript
+prune(start?: number, end?: number): BaseAction
+```
+
+```typescript
+doc = reducer(doc, prune());        // collapse entire history
+doc = reducer(doc, prune(0, 5));    // collapse first 5 operations
+doc = reducer(doc, prune(-3));      // collapse last 3 operations
+```
+
+## Module utilities
+
+The `documentModelDocumentModelModule` export bundles the reducer, actions, and utilities for the document model schema itself. You can use `utils.createDocument` to construct a typed initial document:
+
+```typescript
+import { documentModelDocumentModelModule } from "document-model";
+
+const { reducer, actions, utils } = documentModelDocumentModelModule;
+
+const doc = utils.createDocument({ global: { id: "my-model" } });
+```
+
+### Type guards
+
+<ResponseField name="isStateOfType(state)" type="boolean">
+  Returns `true` if `state` matches the `DocumentModelPHState` shape.
+</ResponseField>
+
+<ResponseField name="isDocumentOfType(document)" type="boolean">
+  Returns `true` if `document` is a `DocumentModelDocument`.
+</ResponseField>
+
+<ResponseField name="assertIsStateOfType(state)" type="void">
+  Throws if `state` is not a valid `DocumentModelPHState`.
+</ResponseField>
+
+<ResponseField name="assertIsDocumentOfType(document)" type="void">
+  Throws if `document` is not a `DocumentModelDocument`.
+</ResponseField>
+
+## Exports
+
+The package re-exports everything from five source modules.
+
+| Export source | What it provides |
+|---|---|
+| `@powerhousedao/shared/document-model` | `PHDocument`, `BaseAction`, `DocumentModelModule`, `Operation`, `Action`, `ISigner`, and all shared types |
+| `./src/controller` | `Document` class and OO helpers |
+| `./src/logger-types` | Logger type interfaces |
+| `./src/logger` | `childLogger` and default logger instance |
+| `./src/module` | `documentModelDocumentModelModule` |
+| `./src/state` | `documentModelCreateState`, `documentModelCreateDocument`, type guards |
+
+### Key types
+
+<ResponseField name="PHDocument" type="type">
+  Core document envelope: `name`, `documentType`, `revision`, `created`, `lastModified`, `data`.
+</ResponseField>
+
+<ResponseField name="BaseAction" type="type">
+  Union of the four base actions: `SET_NAME`, `UNDO`, `REDO`, `PRUNE`.
+</ResponseField>
+
+<ResponseField name="DocumentModelModule" type="type">
+  Contract that every document model must satisfy: `reducer`, `documentModel`, `actions`, `utils`.
+</ResponseField>
+
+<ResponseField name="Operation" type="type">
+  An immutable record of a state change. Contains `action`, `id`, `skip`, `timestampUtcMs`, `hash`, and optional `resultingState`.
+</ResponseField>
+
+<ResponseField name="Action" type="type">
+  A plain `{ type: string; input: unknown }` object dispatched to the reducer.
+</ResponseField>

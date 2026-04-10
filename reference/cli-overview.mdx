@@ -1,0 +1,86 @@
+---
+title: "ph-cli: Powerhouse command-line interface"
+description: "ph-cli is the unified CLI for Powerhouse projects. Install it globally to scaffold, generate code, run servers, manage packages, and authenticate."
+---
+
+`ph-cli` is the single binary you use to drive a Powerhouse project from start to finish. It covers code generation from document models, running the full local development stack (Switchboard + Connect Studio), managing package dependencies, and authenticating with Renown. Once installed globally you invoke every capability through the `ph` command.
+
+## Requirements
+
+- **Node.js** `>=24.0.0`
+- A package manager: npm, pnpm, yarn, or bun
+
+## Installation
+
+<CodeGroup>
+
+```bash npm
+npm install -g @powerhousedao/ph-cli
+```
+
+```bash pnpm
+pnpm add -g @powerhousedao/ph-cli
+```
+
+```bash yarn
+yarn global add @powerhousedao/ph-cli
+```
+
+```bash bun
+bun add -g @powerhousedao/ph-cli
+```
+
+</CodeGroup>
+
+After installation, verify it works:
+
+```bash
+ph --help
+```
+
+## Command overview
+
+Every capability lives under a top-level command. Use `ph <command> --help` at any time to see the full flag list for that command.
+
+| Command | Description |
+|---|---|
+| `ph generate` | Generate TypeScript types, editors, processors, subgraphs, and apps from a document model file |
+| `ph vetra` | Start a Vetra Switchboard and Connect Studio together for local development |
+| `ph connect studio` | Start Connect Studio in development mode |
+| `ph connect build` | Create a production build of Connect Studio |
+| `ph connect preview` | Preview a production Connect build locally |
+| `ph switchboard` | Start a standalone Switchboard GraphQL server |
+| `ph login` | Authenticate with Renown using your Ethereum wallet |
+| `ph access-token` | Generate a JWT bearer token from your CLI identity |
+| `ph install` | Add Powerhouse packages to your project |
+| `ph uninstall` | Remove Powerhouse packages from your project |
+| `ph inspect` | Examine the structure and metadata of a Powerhouse package |
+| `ph list` | List all Powerhouse packages installed in your project |
+| `ph migrate` | Run database migrations |
+
+## Getting help
+
+Append `--help` (or `-h`) to any command or subcommand to print its usage, options, and flags:
+
+```bash
+ph generate --help
+ph connect studio --help
+ph switchboard --help
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="generate" icon="code" href="/reference/cli-generate">
+    Scaffold TypeScript types, editors, processors, and more from a document model
+  </Card>
+  <Card title="vetra" icon="bolt" href="/reference/cli-vetra">
+    Start the integrated Vetra dev environment with one command
+  </Card>
+  <Card title="connect" icon="monitor" href="/reference/cli-connect">
+    Run, build, and preview Connect Studio
+  </Card>
+  <Card title="switchboard" icon="server" href="/reference/cli-switchboard">
+    Start a standalone document API server
+  </Card>
+</CardGroup>

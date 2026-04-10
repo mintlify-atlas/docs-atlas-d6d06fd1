@@ -1,0 +1,281 @@
+---
+title: "Analytics engine: core, knex, pg, browser, graphql"
+description: "Reference for Powerhouse's time-series analytics engine. Covers core, knex, pg, browser, and graphql packages for querying document metrics."
+---
+
+The Powerhouse analytics engine is a distributed, time-series analytics system written in TypeScript. It gives you a unified query interface over multiple storage backends so you can collect document metrics, aggregate them by time period, and expose the results over GraphQL — regardless of whether you are running in a browser, a Node.js server, or a full PostgreSQL deployment.
+
+## Package overview
+
+The engine is split into focused packages so you only ship what you need.
+
+| Package | npm name | Best for |
+|---|---|---|
+| Core | `@powerhousedao/analytics-engine-core` | Query engine, path/period types, in-memory store |
+| Knex | `@powerhousedao/analytics-engine-knex` | SQLite or any Knex-supported database |
+| PostgreSQL | `@powerhousedao/analytics-engine-pg` | Production server-side deployments |
+| Browser | `@powerhousedao/analytics-engine-browser` | Client-side analytics in the browser |
+| GraphQL | `@powerhousedao/analytics-engine-graphql` | GraphQL types and resolvers |
+
+## Installation
+
+Install only the packages you need. Every backend package depends on `core`.
+
+<CodeGroup>
+
+```bash core only
+npm install @powerhousedao/analytics-engine-core
+```
+
+```bash SQLite / Knex
+npm install @powerhousedao/analytics-engine-core @powerhousedao/analytics-engine-knex
+```
+
+```bash PostgreSQL
+npm install @powerhousedao/analytics-engine-core @powerhousedao/analytics-engine-pg
+```
+
+```bash browser
+npm install @powerhousedao/analytics-engine-core @powerhousedao/analytics-engine-browser
+```
+
+```bash GraphQL integration
+npm install @powerhousedao/analytics-engine-core @powerhousedao/analytics-engine-graphql
+```
+
+</CodeGroup>
+
+## Core concepts
+
+### Series
+
+A series is a named, typed time-stamped measurement. You write series data to an `IAnalyticsStore` and later query it with an `AnalyticsQuery`.
+
+```typescript
+const input: AnalyticsSeriesInput = {
+  start: new Date("2024-01-01"),
+  end: new Date("2024-01-31"),
+  source: AnalyticsPath.fromString("/budget/ses/2024-01"),
+  metric: "Actual",
+  value: 42000,
+  unit: "DAI",
+  dimensions: {
+    category: AnalyticsPath.fromString("/budget-category/travel"),
+    project: AnalyticsPath.fromString("/project/core-unit"),
+  },
+};
+
+await store.addSeriesValues([input]);
+```
+
+### Paths
+
+`AnalyticsPath` represents a hierarchical identifier for a data source or dimension value. It composes `AnalyticsPathSegment` objects and supports wildcard matching.
+
+```typescript
+import { AnalyticsPath } from "@powerhousedao/analytics-engine-core";
+
+const path = AnalyticsPath.fromString("/budget/ses/2024-01");
+```
+
+### Dimensions
+
+Dimensions are named `AnalyticsPath` values that annotate a measurement. You can filter or group queries by dimension.
+
+```typescript
+const dimension: AnalyticsDimension = {
+  name: "category",
+  select: AnalyticsPath.fromString("/budget-category/travel"),
+};
+```
+
+### Granularity
+
+`AnalyticsGranularity` controls how time periods are bucketed in query results.
+
+| Value | Description |
+|---|---|
+| `Total` | Single aggregate over the entire query range |
+| `Annual` | One bucket per year |
+| `SemiAnnual` | One bucket per half year |
+| `Quarterly` | One bucket per quarter |
+| `Monthly` | One bucket per month |
+| `Weekly` | One bucket per week |
+| `Daily` | One bucket per day |
+| `Hourly` | One bucket per hour |
+
+## IAnalyticsStore interface
+
+`IAnalyticsStore` is the central contract that all storage backends implement.
+
+```typescript
+interface IAnalyticsStore {
+  addSeriesValues(series: AnalyticsSeriesInput[]): Promise<void>;
+
+  getMatchingSeries(
+    query: AnalyticsSeriesQuery
+  ): Promise<AnalyticsSeries[]>;
+
+  query(query: AnalyticsQuery): Promise<GroupedPeriodResults>;
+
+  clearSeriesValues(source: AnalyticsPath, metric?: string): Promise<void>;
+}
+```
+
+<ResponseField name="addSeriesValues(series)" type="Promise<void>">
+  Inserts one or more time-series data points into the store.
+</ResponseField>
+
+<ResponseField name="getMatchingSeries(query)" type="Promise<AnalyticsSeries[]>">
+  Returns all stored series that match the given `AnalyticsSeriesQuery` filter.
+</ResponseField>
+
+<ResponseField name="query(query)" type="Promise<GroupedPeriodResults>">
+  Executes a full analytics query and returns results grouped by time period.
+</ResponseField>
+
+<ResponseField name="clearSeriesValues(source, metric?)" type="Promise<void>">
+  Deletes stored values for a given source path and optional metric name.
+</ResponseField>
+
+## AnalyticsQuery
+
+`AnalyticsQuery` describes the shape of an analytics request.
+
+```typescript
+type AnalyticsQuery = {
+  start: DateTime;
+  end: DateTime;
+  granularity: AnalyticsGranularity;
+  metrics: string[];
+  dimensions?: AnalyticsDimension[];
+  currency?: MultiCurrencyConversion;
+};
+```
+
+<ParamField path="body.start" type="DateTime" required>
+  Start of the query range (inclusive).
+</ParamField>
+
+<ParamField path="body.end" type="DateTime" required>
+  End of the query range (exclusive).
+</ParamField>
+
+<ParamField path="body.granularity" type="AnalyticsGranularity" required>
+  Time bucket size. See [Granularity](#granularity) above.
+</ParamField>
+
+<ParamField path="body.metrics" type="string[]" required>
+  Names of the metrics to aggregate, e.g. `["Actual", "Budget"]`.
+</ParamField>
+
+<ParamField path="body.dimensions" type="AnalyticsDimension[]">
+  Optional dimension filters or groupings.
+</ParamField>
+
+<ParamField path="body.currency" type="MultiCurrencyConversion">
+  Optional currency conversion configuration for multi-currency datasets.
+</ParamField>
+
+## Storage backends
+
+### In-memory (core)
+
+The `core` package ships a simple in-memory implementation suitable for tests and lightweight use cases. Import it directly from `@powerhousedao/analytics-engine-core`.
+
+```typescript
+import { AnalyticsQueryEngine } from "@powerhousedao/analytics-engine-core";
+
+const engine = new AnalyticsQueryEngine();
+await engine.addSeriesValues([...]);
+const results = await engine.query({ ... });
+```
+
+### Knex (SQLite and more)
+
+`@powerhousedao/analytics-engine-knex` stores data in any database supported by [knex.js](https://knexjs.org/), including SQLite. It is the default backend used by `reactor-api` via PGlite.
+
+```typescript
+import { KnexAnalyticsStore } from "@powerhousedao/analytics-engine-knex";
+import Knex from "knex";
+
+const knex = Knex({ client: "sqlite3", connection: ":memory:" });
+const store = new KnexAnalyticsStore({ knex });
+```
+
+### PostgreSQL
+
+`@powerhousedao/analytics-engine-pg` targets production PostgreSQL deployments. It uses the `pg` driver and requires the analytics schema to be initialized before use.
+
+```typescript
+import { PostgresAnalyticsStore } from "@powerhousedao/analytics-engine-pg";
+import { Pool } from "pg";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const store = new PostgresAnalyticsStore({ pool });
+```
+
+Start a local Postgres instance for development:
+
+```bash
+docker compose -f docker-compose.test.yml up -d
+pnpm test
+docker compose -f docker-compose.test.yml down
+```
+
+### Browser
+
+`@powerhousedao/analytics-engine-browser` provides a client-side store backed by IndexedDB or an in-browser SQL engine. Tests run in a real browser via Playwright.
+
+```typescript
+import { BrowserAnalyticsStore } from "@powerhousedao/analytics-engine-browser";
+
+const store = new BrowserAnalyticsStore();
+await store.addSeriesValues([...]);
+```
+
+## GraphQL integration
+
+`@powerhousedao/analytics-engine-graphql` exports GraphQL type definitions and resolvers that you can compose into an Apollo subgraph. The module does not depend on any specific GraphQL library — it provides only the primitive schema types and resolver functions.
+
+```typescript
+import { analyticsTypeDefs, analyticsResolvers } from "@powerhousedao/analytics-engine-graphql";
+```
+
+Wire these into your schema:
+
+```typescript
+import { makeExecutableSchema } from "@graphql-tools/schema";
+
+const schema = makeExecutableSchema({
+  typeDefs: [analyticsTypeDefs],
+  resolvers: [analyticsResolvers(store)],
+});
+```
+
+## AnalyticsQueryEngine
+
+`AnalyticsQueryEngine` from `core` provides a higher-level query interface that wraps an `IAnalyticsStore` and handles discretization, period slicing, and result grouping.
+
+```typescript
+import { AnalyticsQueryEngine } from "@powerhousedao/analytics-engine-core";
+
+const engine = new AnalyticsQueryEngine(store);
+const results = await engine.execute({
+  start: new Date("2024-01-01"),
+  end: new Date("2024-12-31"),
+  granularity: AnalyticsGranularity.Monthly,
+  metrics: ["Actual", "Budget"],
+});
+```
+
+## When to use each backend
+
+| Scenario | Recommended backend |
+|---|---|
+| Unit tests and CI | In-memory (`core`) |
+| Local development server | Knex with SQLite or PGlite (used by `reactor-api`) |
+| Production single-server deployment | Knex with PostgreSQL or `pg` |
+| High-throughput production deployment | `pg` with a dedicated PostgreSQL cluster |
+| Browser-only analytics | `browser` |
+| Exposing analytics over GraphQL | `graphql` combined with any backend |

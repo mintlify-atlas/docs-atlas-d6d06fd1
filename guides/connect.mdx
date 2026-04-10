@@ -1,0 +1,117 @@
+---
+title: "Run Connect Studio for document editing"
+description: "Connect is Powerhouse's web and desktop document editor. Start it with ph-cli connect studio or ph-cli vetra for an integrated dev environment."
+---
+
+Connect is Powerhouse's open-source document editor, available as both a web app and a desktop application. It gives contributors a visual interface for browsing drives, creating documents, and editing them using the editors registered for each document model type. You start it locally with `ph connect studio` or let `ph vetra` spin it up alongside Switchboard automatically.
+
+## Starting Connect Studio
+
+Run `ph connect studio` from your project root to start the development server:
+
+```bash
+ph connect studio
+```
+
+Connect opens at `http://localhost:3000` by default. The server hot-reloads whenever you edit editors or document model packages in your project.
+
+To change the port:
+
+```bash
+ph connect studio --port 3001
+```
+
+## The vetra command
+
+`ph vetra` is the recommended all-in-one development environment. It starts a local Switchboard instance with a "Vetra" drive, wires Connect Studio to it, and enables real-time code generation — all in a single command:
+
+```bash
+ph vetra
+```
+
+Connect starts on port `3001` by default when launched through `vetra`. You can override both ports:
+
+```bash
+ph vetra --connect-port 3002 --switchboard-port 4002
+```
+
+To connect to an existing remote drive instead of creating a local one, pass `--remote-drive`:
+
+```bash
+ph vetra --remote-drive https://your-switchboard.example.com/d/my-drive-id
+```
+
+<Tip>
+  Use `ph vetra` during active development. Use `ph connect studio` when you already have a Switchboard running and just want to open the editor.
+</Tip>
+
+## Configuration options
+
+<Note>
+  All options below apply to both `ph connect studio` and `ph vetra` unless noted.
+</Note>
+
+| Option | Env variable | Default | Description |
+|---|---|---|---|
+| `--port` | — | `3000` | Port for Connect Studio (`3001` in vetra) |
+| `--packages` | `PH_PACKAGES` | — | Comma-separated npm package names to load |
+| `--local-package` | `PH_LOCAL_PACKAGE` | — | Path to a local package under development |
+| `--default-drives-url` | `PH_CONNECT_DEFAULT_DRIVES_URL` | — | Pre-load a drive by URL on startup |
+| `--drive-preserve-strategy` | `PH_CONNECT_DRIVES_PRESERVE_STRATEGY` | `preserve-by-url-and-detach` | How default drives are preserved across reloads |
+| `--log-level` | `PH_CONNECT_LOG_LEVEL` | `info` | Logging verbosity |
+
+## Loading document model packages
+
+Connect loads document model editors from npm packages. There are two ways to load packages.
+
+**Installed npm packages** — pass a comma-separated list of package names:
+
+```bash
+ph connect studio --packages @my-org/budget-model,@my-org/invoice-model
+```
+
+**Local packages under development** — point to the package directory:
+
+```bash
+ph connect studio --local-package ./packages/my-document-model
+```
+
+You can combine both options. The local package takes precedence over any published version of the same package.
+
+<CodeGroup>
+```bash npm packages only
+ph connect studio --packages @my-org/budget-model
+```
+
+```bash local development package
+ph connect studio --local-package ./packages/my-document-model
+```
+
+```bash both
+ph connect studio \
+  --packages @my-org/budget-model \
+  --local-package ./packages/my-document-model
+```
+</CodeGroup>
+
+## Drive management
+
+Connect's sidebar lists all drives you have added. You can add drives from within the UI, or pre-load a drive on startup with `--default-drives-url`:
+
+```bash
+ph connect studio --default-drives-url http://localhost:4001/d/my-drive-id
+```
+
+When you restart Connect, the drive is re-attached automatically using the preserve strategy. The default strategy (`preserve-by-url-and-detach`) keeps the drive URL reference but detaches any local-only state. Set `--drive-preserve-strategy` to `preserve` to retain all local state instead.
+
+## Exposing Connect to the network
+
+By default Connect binds to `localhost`. To expose it to other devices on your local network, add `--host`:
+
+```bash
+ph connect studio --host
+```
+
+<Warning>
+  Only use `--host` on trusted networks. Connect in development mode does not enforce authentication.
+</Warning>

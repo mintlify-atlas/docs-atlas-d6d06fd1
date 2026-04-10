@@ -1,0 +1,248 @@
+---
+title: "powerhouse.config.json: project configuration reference"
+description: "Configure your Powerhouse project with powerhouse.config.json. Set installed packages, switchboard settings, registry URL, and local dev options."
+---
+
+`powerhouse.config.json` is the per-project configuration file that Powerhouse CLI commands read when they run. Place it in the root of your project directory and every `ph` command — `ph switchboard`, `ph connect studio`, `ph reactor`, and others — will automatically pick up the values inside it. You can also manage most fields through the CLI: `ph install` and `ph uninstall` update the `packages` array for you, so you only need to edit the file by hand when you want to change ports, storage backends, or other structural settings.
+
+## File location
+
+The file must live at the root of your project, alongside `package.json`:
+
+```
+my-project/
+├── package.json
+├── powerhouse.config.json   ← here
+├── powerhouse.manifest.json
+├── document-models/
+├── editors/
+└── processors/
+```
+
+## Complete schema
+
+Below is a fully-annotated example that shows every supported field:
+
+```json
+{
+  "documentModelsDir": "./document-models",
+  "editorsDir": "./editors",
+  "processorsDir": "./processors",
+  "subgraphsDir": "./subgraphs",
+  "importScriptsDir": "./scripts",
+  "logLevel": "info",
+  "skipFormat": false,
+  "packageRegistryUrl": "https://registry.prod.vetra.io",
+  "packages": [
+    {
+      "packageName": "@my-org/my-package",
+      "version": "latest",
+      "provider": "registry",
+      "url": "https://registry.prod.vetra.io"
+    }
+  ],
+  "studio": {
+    "port": 3000
+  },
+  "reactor": {
+    "port": 4001,
+    "storage": {
+      "type": "filesystem",
+      "filesystemPath": "./.ph/drive-storage"
+    }
+  },
+  "switchboard": {
+    "port": 4001,
+    "database": {
+      "url": "postgresql://postgres:postgres@localhost:5444/postgres"
+    }
+  },
+  "auth": {
+    "enabled": false,
+    "admins": []
+  },
+  "vetra": {
+    "driveId": "vetra",
+    "driveUrl": "http://localhost:4001"
+  }
+}
+```
+
+## Top-level fields
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `documentModelsDir` | `string` | `"./document-models"` | Directory where document model files are stored |
+| `editorsDir` | `string` | `"./editors"` | Directory where generated React editors live |
+| `processorsDir` | `string` | `"./processors"` | Directory where generated processors live |
+| `subgraphsDir` | `string` | `"./subgraphs"` | Directory where generated GraphQL subgraphs live |
+| `importScriptsDir` | `string` | `"./scripts"` | Directory for import scripts |
+| `logLevel` | `string` | `"info"` | Log verbosity. Accepted values: `verbose`, `debug`, `info`, `warn`, `error`, `silent` |
+| `skipFormat` | `boolean` | `false` | Skip Prettier formatting when generating code |
+| `packageRegistryUrl` | `string` | `"https://registry.prod.vetra.io"` | Registry URL used by `ph install` when no `--registry` flag is given |
+| `packages` | `array` | `[]` | Installed Powerhouse packages. Managed by `ph install` / `ph uninstall` |
+
+## `packages` array
+
+Each entry in `packages` describes one installed Powerhouse package. You do not normally edit this by hand — `ph install <package>` appends the entry and `ph uninstall <package>` removes it.
+
+| Field | Type | Description |
+|---|---|---|
+| `packageName` | `string` | npm package name, e.g. `"@sky-ph/atlas"` |
+| `version` | `string` | Version constraint, e.g. `"latest"` or `"^1.2.0"` |
+| `provider` | `string` | One of `"npm"`, `"github"`, `"local"`, or `"registry"` |
+| `url` | `string` | Registry or GitHub URL for this package |
+
+```json
+{
+  "packages": [
+    {
+      "packageName": "@sky-ph/atlas",
+      "version": "latest",
+      "provider": "npm",
+      "url": "https://www.npmjs.com/package/@sky-ph/atlas"
+    }
+  ]
+}
+```
+
+`ph install` resolves the registry in this order: the `--registry` CLI flag, then `packageRegistryUrl` in the config file, then the `PH_REGISTRY_URL` environment variable, and finally the default `https://registry.prod.vetra.io`.
+
+<Note>
+  `ph install` also writes a CSS import to `style.css` when the package ships styles. You do not need to add that manually.
+</Note>
+
+## `studio` settings
+
+Controls the Connect Studio dev server started by `ph connect studio` or `ph vetra`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `port` | `number` | `3000` | Port for the Connect Studio dev server |
+| `host` | `string` | — | Hostname to bind to |
+| `https` | `boolean` | `false` | Enable HTTPS on the studio server |
+| `openBrowser` | `boolean` | — | Open the browser automatically on startup |
+
+## `reactor` settings
+
+Controls the reactor server started by `ph reactor` or embedded inside `ph switchboard`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `port` | `number` | `4001` | Port for the reactor API |
+| `https` | `boolean \| object` | — | Enable HTTPS. Pass `true` for auto-certificates, or `{ "keyPath": "...", "certPath": "..." }` for custom files |
+| `storage.type` | `string` | `"filesystem"` | Storage backend: `"memory"`, `"filesystem"`, `"postgres"`, or `"browser"` |
+| `storage.filesystemPath` | `string` | — | Root folder when `type` is `"filesystem"` |
+| `storage.postgresUrl` | `string` | — | PostgreSQL connection string when `type` is `"postgres"` |
+
+```json
+{
+  "reactor": {
+    "port": 4001,
+    "storage": {
+      "type": "postgres",
+      "postgresUrl": "postgresql://postgres:postgres@localhost:5444/postgres"
+    }
+  }
+}
+```
+
+## `switchboard` settings
+
+Controls the standalone Switchboard server started by `ph switchboard`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `port` | `number` | `4001` | Port for the Switchboard GraphQL API |
+| `database.url` | `string` | `./.ph/drive-storage` | Database connection string. Use a PostgreSQL URL for persistent storage |
+
+The migration system checks for a PostgreSQL URL in this order: the `PH_REACTOR_DATABASE_URL` environment variable, then `DATABASE_URL`, and finally `switchboard.database.url` from this config file.
+
+<Warning>
+  When you set `database.url` to a PostgreSQL URL you must run migrations before starting the server: `ph switchboard --migrate && ph switchboard`.
+</Warning>
+
+## `auth` settings
+
+Configures authentication for the local Switchboard instance.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | `boolean` | `false` | Require authentication for all API requests |
+| `admins` | `string[]` | `[]` | Ethereum addresses granted admin access |
+| `defaultProtection` | `boolean` | — | Apply default route protection when auth is enabled |
+
+```json
+{
+  "auth": {
+    "enabled": true,
+    "admins": ["0x1AD3d72e54Fb0eB46e87F82f77B284FC8a66b16C"]
+  }
+}
+```
+
+## `vetra` settings
+
+Used by the `ph vetra` command to connect to an existing Vetra drive instead of creating a new local one.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `driveId` | `string` | `"vetra"` | ID of the Vetra drive to use |
+| `driveUrl` | `string` | — | URL of the Vetra Switchboard |
+
+## `powerhouse.manifest.json`
+
+Every publishable Powerhouse package includes a `powerhouse.manifest.json` alongside its config file. The manifest describes what the package provides so that Connect and Switchboard know which document models, editors, apps, and subgraphs to register at runtime.
+
+```json
+{
+  "name": "@powerhousedao/vetra",
+  "description": "Vetra package",
+  "category": "",
+  "publisher": {
+    "name": "@powerhousedao",
+    "url": "https://github.com/powerhouse-inc/powerhouse/tree/main/packages/vetra"
+  },
+  "documentModels": [
+    { "id": "powerhouse/package", "name": "Vetra Package" },
+    { "id": "powerhouse/document-editor", "name": "Document Editor" }
+  ],
+  "editors": [
+    {
+      "id": "vetra-package-editor",
+      "name": "Vetra Package Editor",
+      "documentTypes": ["powerhouse/package"]
+    }
+  ],
+  "apps": [
+    { "id": "vetra-drive-app", "name": "Vetra Drive App", "app": "vetra-drive-app" }
+  ],
+  "subgraphs": [],
+  "importScripts": []
+}
+```
+
+| Field | Description |
+|---|---|
+| `name` | npm package name |
+| `description` | Human-readable description |
+| `publisher.name` | Publisher namespace or organization |
+| `publisher.url` | URL to the publisher's repository or profile |
+| `documentModels` | List of document model IDs and display names this package provides |
+| `editors` | React editors exposed by this package, with the `documentTypes` they handle |
+| `apps` | Drive apps exposed by this package |
+| `subgraphs` | GraphQL subgraphs exposed by this package |
+| `importScripts` | Import scripts exposed by this package |
+
+You do not edit `powerhouse.manifest.json` directly. It is generated by the build toolchain from the source files in your project. Commit it alongside your package so that downstream consumers can discover your package's contents without installing it first.
+
+## When to edit manually vs. using the CLI
+
+| Task | Method |
+|---|---|
+| Add or remove a Powerhouse package | `ph install` / `ph uninstall` |
+| Change the reactor or studio port | Edit `powerhouse.config.json` by hand |
+| Switch to PostgreSQL storage | Edit `reactor.storage` or `switchboard.database.url` by hand |
+| Change the registry URL | Edit `packageRegistryUrl` by hand, or set `PH_REGISTRY_URL` |
+| Enable authentication | Edit `auth.enabled` and `auth.admins` by hand |
+| View installed packages | `ph list` |

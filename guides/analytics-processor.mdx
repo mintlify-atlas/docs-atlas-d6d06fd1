@@ -1,0 +1,331 @@
+---
+title: "Build analytics processors for time-series data"
+description: "Use Powerhouse analytics processors to extract time-series metrics from document operations and query them with the analytics engine."
+---
+
+The Powerhouse analytics engine is a distributed, time-series analytics system that lets you capture numerical metrics from document operations and query them across time, dimensions, and granularities. When a document changes, an analytics processor extracts the data you care about and writes it as a series of values with associated dimensions and timestamps. Those values are then available for dashboards, reports, and GraphQL queries — all without touching the document drive directly.
+
+## What the analytics engine provides
+
+The engine ships as a set of composable packages, each targeting a different storage backend:
+
+| Package | Description |
+|---------|-------------|
+| `@powerhousedao/analytics-engine-core` | Core interfaces, query engine, and aggregation logic |
+| `@powerhousedao/analytics-engine-knex` | Storage implementation on top of [Knex.js](https://knexjs.org/) (SQLite / Postgres) |
+| `@powerhousedao/analytics-engine-pg` | Storage implementation backed directly by the `pg` Postgres driver |
+| `@powerhousedao/analytics-engine-browser` | In-browser storage for client-side analytics |
+| `@powerhousedao/analytics-engine-graphql` | GraphQL types and resolvers (framework-agnostic) |
+
+The `core` package exports the primary abstractions you interact with:
+
+- **`IAnalyticsStore`** — the write interface (`addSeriesValues`, `clearSeriesBySource`)
+- **`AnalyticsPath`** — typed path constructor for sources and dimensions
+- **`AnalyticsQuery` / `AnalyticsGranularity`** — query types and granularity constants
+- **`AnalyticsQueryEngine`** — runs queries against a store
+- **`AnalyticsSeriesInput`** — the shape of a value you write to the store
+
+## Generating an analytics processor
+
+Use `ph generate` to scaffold the processor files:
+
+```bash
+ph generate --processor MyAnalyticsProcessor --processor-type analytics
+```
+
+<Note>
+`--processor-type analytics` is the default. You can omit it if you only intend to build an analytics processor.
+</Note>
+
+The generator produces:
+
+```
+processors/
+├── index.ts                           # processorFactory (created if absent)
+└── my-analytics-processor/
+    └── index.ts                       # IProcessor implementation
+```
+
+## The IAnalyticsStore interface
+
+Your processor receives an `IAnalyticsStore` instance through the `module` argument of the factory. The two methods you will use most are:
+
+```typescript
+interface IAnalyticsStore {
+  // Write an array of series values in a single batch
+  addSeriesValues(values: AnalyticsSeriesInput[]): Promise<void>;
+
+  // Clear all series data for a given source path
+  clearSeriesBySource(source: AnalyticsPath): Promise<void>;
+}
+```
+
+A single `AnalyticsSeriesInput` looks like this:
+
+```typescript
+type AnalyticsSeriesInput = {
+  source: AnalyticsPath;       // where the data came from
+  start: DateTime;             // timestamp of the data point (luxon DateTime)
+  value: number;               // the numerical value
+  metric: string;              // e.g. "AssetBalance", "Count"
+  dimensions: Record<string, AnalyticsPath>; // grouping axes
+  unit?: string;               // optional unit label
+};
+```
+
+## Writing series data from processor operations
+
+<Steps>
+  <Step title="Receive strands">
+    Your `onStrands` method is called with the matched strands. Each strand contains the operations that were applied to a document.
+
+    ```typescript
+    import type { IProcessor } from '@powerhousedao/reactor';
+    import type { InternalTransmitterUpdate } from 'document-drive';
+    import type { PHDocument } from 'document-model';
+    import {
+      IAnalyticsStore,
+      AnalyticsPath,
+      AnalyticsSeriesInput,
+    } from '@powerhousedao/analytics-engine-core';
+    import { DateTime } from 'luxon';
+
+    export class MyAnalyticsProcessor implements IProcessor {
+      constructor(private readonly analyticsStore: IAnalyticsStore) {}
+
+      async onStrands<TDocument extends PHDocument>(
+        strands: InternalTransmitterUpdate<TDocument>[],
+      ): Promise<void> {
+        if (strands.length === 0) return;
+
+        const analyticsInputs: AnalyticsSeriesInput[] = [];
+        // ... (see next steps)
+        if (analyticsInputs.length > 0) {
+          await this.analyticsStore.addSeriesValues(analyticsInputs);
+        }
+      }
+
+      async onDisconnect(): Promise<void> {}
+    }
+    ```
+  </Step>
+  <Step title="Clear source on replay">
+    When `operation.index === 0`, the document is being replayed from the beginning. Clear existing series so you do not create duplicate entries.
+
+    ```typescript
+    const firstOp = strand.operations[0];
+    const source = AnalyticsPath.fromString(
+      `ph/${strand.driveId}/${strand.documentId}/${strand.branch}/${strand.scope}`,
+    );
+
+    if (firstOp.index === 0) {
+      await this.analyticsStore.clearSeriesBySource(source);
+    }
+    ```
+  </Step>
+  <Step title="Build dimensions">
+    Use `AnalyticsPath.fromString` to construct hierarchical dimension paths. Namespacing dimensions to your processor prevents collisions with other processors writing to the same store.
+
+    ```typescript
+    const dimensions = {
+      asset: AnalyticsPath.fromString(
+        `sky/rwas/assets/t-bills/${fixedIncomeTransaction.assetId}`,
+      ),
+      portfolio: AnalyticsPath.fromString(
+        `sky/rwas/portfolios/${documentId}`,
+      ),
+    };
+    ```
+  </Step>
+  <Step title="Push series values">
+    Accumulate values into an array and batch-insert them after processing all operations. This is significantly more efficient than awaiting each insert individually.
+
+    ```typescript
+    analyticsInputs.push({
+      source,
+      start: DateTime.fromISO(operation.timestamp),
+      value: 1,
+      metric: 'Count',
+      dimensions,
+    });
+    ```
+  </Step>
+</Steps>
+
+## Full processor example
+
+The following example tracks file and folder counts from document-drive operations:
+
+```typescript
+import type { IProcessor } from '@powerhousedao/reactor';
+import {
+  IAnalyticsStore,
+  AnalyticsPath,
+  AnalyticsSeriesInput,
+} from '@powerhousedao/analytics-engine-core';
+import type { InternalTransmitterUpdate } from 'document-drive';
+import type { PHDocument } from 'document-model';
+import { DateTime } from 'luxon';
+
+export class DriveUsageProcessor implements IProcessor {
+  constructor(private readonly analyticsStore: IAnalyticsStore) {}
+
+  async onStrands<TDocument extends PHDocument>(
+    strands: InternalTransmitterUpdate<TDocument>[],
+  ): Promise<void> {
+    if (strands.length === 0) return;
+
+    const values: AnalyticsSeriesInput[] = [];
+
+    for (const strand of strands) {
+      const source = AnalyticsPath.fromString(
+        `switchboard/default/${strand.driveId}`,
+      );
+
+      const firstOp = strand.operations[0];
+      if (firstOp?.index === 0) {
+        await this.analyticsStore.clearSeriesBySource(source);
+      }
+
+      for (const operation of strand.operations) {
+        const start = DateTime.fromISO(operation.timestamp);
+        const dimensions: Record<string, AnalyticsPath> = {
+          documentType: AnalyticsPath.fromString(
+            'document/type/powerhouse/document-drive',
+          ),
+        };
+
+        if (operation.type === 'ADD_FILE') {
+          dimensions['kind'] = AnalyticsPath.fromString('document/kind/file');
+          values.push({ source, start, value: 1, metric: 'Count', dimensions });
+        } else if (operation.type === 'ADD_FOLDER') {
+          dimensions['kind'] = AnalyticsPath.fromString('document/kind/folder');
+          values.push({ source, start, value: 1, metric: 'Count', dimensions });
+        } else if (operation.type === 'DELETE_NODE') {
+          dimensions['kind'] = AnalyticsPath.fromString('document/kind/file');
+          values.push({ source, start, value: -1, metric: 'Count', dimensions });
+        }
+      }
+    }
+
+    await this.analyticsStore.addSeriesValues(values);
+  }
+
+  async onDisconnect(): Promise<void> {}
+}
+```
+
+## Running queries against the analytics store
+
+Once values are in the store, query them using the GraphQL API that Switchboard exposes or via the `AnalyticsQueryEngine` directly.
+
+### GraphQL query
+
+```graphql
+query Analytics($filter: AnalyticsFilter) {
+  analytics {
+    series(filter: $filter) {
+      start
+      end
+      rows {
+        dimensions {
+          name
+          path
+        }
+        metric
+        value
+        unit
+      }
+    }
+  }
+}
+```
+
+With variables:
+
+```json
+{
+  "filter": {
+    "granularity": "monthly",
+    "start": "2024-01-01",
+    "end": "2025-01-01",
+    "metrics": ["Count"],
+    "dimensions": [
+      {
+        "name": "documentType",
+        "select": "document/type",
+        "lod": 2
+      }
+    ]
+  }
+}
+```
+
+### AnalyticsGranularity values
+
+| Value | Description |
+|-------|-------------|
+| `total` | Single aggregate for the entire period |
+| `annual` | One row per year |
+| `semiAnnual` | One row per half-year |
+| `quarterly` | One row per quarter |
+| `monthly` | One row per month |
+| `weekly` | One row per week |
+| `daily` | One row per day |
+| `hourly` | One row per hour |
+
+### Level of detail (lod)
+
+The `lod` parameter controls how deep into the dimension path results are grouped. Given a dimension path `billing-statement/contributor/headcount`:
+
+- `lod: 1` → groups by `billing-statement`
+- `lod: 2` → groups by `billing-statement/contributor`
+- `lod: 3` → groups by `billing-statement/contributor/headcount`
+
+## Source design
+
+The `source` field on an `AnalyticsSeriesInput` tracks where data came from and is used by subscriptions to know when to re-fetch. Use a consistent, namespaced path that includes the drive and document IDs:
+
+```typescript
+// Matches all analytics from any document in the drive
+const driveSource = AnalyticsPath.fromString(
+  `billing-statement/${drive.header.id}`,
+);
+
+// Matches analytics from a specific document
+const documentSource = AnalyticsPath.fromString(
+  `billing-statement/${drive.header.id}/${document.header.id}`,
+);
+```
+
+## Storage backends
+
+Choose a storage backend based on your deployment environment:
+
+<CodeGroup>
+```typescript Knex (SQLite / Postgres)
+import { KnexAnalyticsStore } from '@powerhousedao/analytics-engine-knex';
+import Knex from 'knex';
+
+const knex = Knex({ client: 'sqlite3', connection: ':memory:' });
+const store = new KnexAnalyticsStore(knex);
+```
+
+```typescript Postgres (pg)
+import { PgAnalyticsStore } from '@powerhousedao/analytics-engine-pg';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const store = new PgAnalyticsStore(pool);
+```
+
+```typescript Browser (in-memory)
+import { BrowserAnalyticsStore } from '@powerhousedao/analytics-engine-browser';
+
+const store = new BrowserAnalyticsStore();
+```
+</CodeGroup>
+
+<Tip>
+In standard Switchboard deployments, the `module.analyticsStore` injected into your factory is already configured and connected. You only need to select a backend manually when building a custom host or running tests.
+</Tip>

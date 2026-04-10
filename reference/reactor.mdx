@@ -1,0 +1,277 @@
+---
+title: "@powerhousedao/reactor: ReactorBuilder and IReactor API"
+description: "API reference for the Reactor: ReactorBuilder, ReactorClient, IReactor, sync interfaces, storage backends, and event types from @powerhousedao/reactor."
+---
+
+The `@powerhousedao/reactor` package is the event-sourced document store at the heart of Powerhouse. It processes `Action` objects through a job queue, persists the resulting `Operation` records, maintains read models for efficient querying, and drives real-time synchronization over GraphQL channels. You interact with it through `ReactorClient` for day-to-day document operations and wire the internals together with `ReactorBuilder`.
+
+## Installation
+
+<CodeGroup>
+
+```bash npm
+npm install @powerhousedao/reactor
+```
+
+```bash pnpm
+pnpm add @powerhousedao/reactor
+```
+
+```bash yarn
+yarn add @powerhousedao/reactor
+```
+
+</CodeGroup>
+
+## ReactorBuilder
+
+`ReactorBuilder` is the primary entry point for assembling a `Reactor` instance with the correct storage backends, caches, read models, and executors.
+
+```typescript
+import { ReactorBuilder } from "@powerhousedao/reactor";
+
+const reactor = await new ReactorBuilder()
+  .withDocumentModels([myDocumentModel])
+  .build();
+```
+
+`ReactorBuilder.build()` returns a `ReactorModule` that exposes every internal component if you need direct access for testing or advanced integrations.
+
+## ReactorClient and ReactorClientBuilder
+
+`ReactorClient` wraps an `IReactor` and adds signing capabilities via an `ISigner`. Use `ReactorClientBuilder` to construct one:
+
+```typescript
+import { ReactorClientBuilder } from "@powerhousedao/reactor";
+
+const { client } = await new ReactorClientBuilder()
+  .withReactor(reactor)
+  .withSigner(mySigner)
+  .build();
+```
+
+`ReactorClientBuilder.build()` returns a `ReactorClientModule` containing the `client`, the underlying `reactor`, the `eventBus`, `documentView`, `subscriptionManager`, `jobAwaiter`, and optionally `reactorModule`.
+
+## IReactor interface
+
+`IReactor` is the public contract for all document operations. Every method accepts an optional `AbortSignal` to support request cancellation.
+
+### Document reads
+
+<ResponseField name="get(id, view?, consistencyToken?, signal?)" type="Promise<PHDocument>">
+  Retrieves a document by its UUID. Pass a `ConsistencyToken` returned from a prior write to guarantee read-after-write consistency.
+</ResponseField>
+
+<ResponseField name="getBySlug(slug, view?, consistencyToken?, signal?)" type="Promise<PHDocument>">
+  Retrieves a document by its human-readable slug.
+</ResponseField>
+
+<ResponseField name="getByIdOrSlug(identifier, view?, consistencyToken?, signal?)" type="Promise<PHDocument>">
+  Resolves `identifier` as either a UUID or slug. Throws if the identifier matches both an ID and a slug that point to different documents.
+</ResponseField>
+
+<ResponseField name="find(search, view?, paging?, consistencyToken?, signal?)" type="Promise<PagedResults<PHDocument>>">
+  Filters documents by `SearchFilter` criteria and returns a paged result set.
+</ResponseField>
+
+<ResponseField name="getChildren(parentId, consistencyToken?, signal?)" type="Promise<string[]>">
+  Returns the UUIDs of all child documents.
+</ResponseField>
+
+<ResponseField name="getParents(childId, consistencyToken?, signal?)" type="Promise<string[]>">
+  Returns the UUIDs of all parent documents.
+</ResponseField>
+
+<ResponseField name="getOperations(documentId, view?, filter?, paging?, consistencyToken?, signal?)" type="Promise<Record<string, PagedResults<Operation>>>">
+  Returns all operations for a document, keyed by scope.
+</ResponseField>
+
+<ResponseField name="getDocumentModels(namespace?, paging?, signal?)" type="Promise<PagedResults<DocumentModelModule>>">
+  Lists registered document model modules, optionally filtered by namespace (e.g. `"powerhouse"`).
+</ResponseField>
+
+<ResponseField name="getJobStatus(jobId, signal?)" type="Promise<JobInfo>">
+  Polls the status of a queued or completed job.
+</ResponseField>
+
+### Document writes
+
+<ResponseField name="create(document, signer?, signal?, meta?)" type="Promise<JobInfo>">
+  Creates a new document. Returns a `JobInfo` whose `consistencyToken` can be passed to subsequent reads.
+</ResponseField>
+
+<ResponseField name="execute(docId, branch, actions, signal?, meta?)" type="Promise<JobInfo>">
+  Applies a list of actions to a document on the given branch.
+</ResponseField>
+
+<ResponseField name="load(docId, branch, operations, signal?, meta?)" type="Promise<JobInfo>">
+  Loads pre-existing operations (e.g. from sync) into the reactor without re-applying them through the reducer.
+</ResponseField>
+
+<ResponseField name="deleteDocument(id, signer?, signal?, meta?)" type="Promise<JobInfo>">
+  Marks a document as deleted.
+</ResponseField>
+
+### Batch operations
+
+<ResponseField name="executeBatch(request, signal?, meta?)" type="Promise<BatchExecutionResult>">
+  Submits multiple mutation jobs with dependency tracking. Jobs run in dependency order.
+</ResponseField>
+
+<ResponseField name="loadBatch(request, signal?, meta?)" type="Promise<BatchLoadResult>">
+  Loads multiple sets of pre-existing operations in dependency order.
+</ResponseField>
+
+### Relationship management
+
+<ResponseField name="addChildren(parentId, documentIds, branch?, signer?, signal?)" type="Promise<JobInfo>">
+  Adds documents as children of a parent document.
+</ResponseField>
+
+<ResponseField name="removeChildren(parentId, documentIds, branch?, signer?, signal?)" type="Promise<JobInfo>">
+  Removes the parent–child relationship without deleting the child documents.
+</ResponseField>
+
+### Lifecycle
+
+<ResponseField name="kill()" type="ShutdownStatus">
+  Signals the reactor to stop accepting new jobs. Returns a `ShutdownStatus` whose `completed` promise resolves when all active jobs finish.
+</ResponseField>
+
+## SearchFilter
+
+`SearchFilter` lets you narrow the results of `IReactor.find`. All fields are optional and treated as AND conditions.
+
+<ParamField path="body.type" type="string">
+  Document type string, e.g. `"powerhouse/budget-statement"`.
+</ParamField>
+
+<ParamField path="body.parentId" type="string">
+  UUID of the parent document.
+</ParamField>
+
+<ParamField path="body.ids" type="string[]">
+  List of document UUIDs to match.
+</ParamField>
+
+<ParamField path="body.slugs" type="string[]">
+  List of document slugs to match.
+</ParamField>
+
+## ConsistencyToken
+
+A `ConsistencyToken` captures a set of operation coordinates at a point in time. Pass the token returned by a write call back to any read call to ensure the read model has indexed the write before returning results.
+
+```typescript
+type ConsistencyToken = {
+  version: 1;
+  createdAtUtcIso: string;
+  coordinates: Array<{
+    documentId: string;
+    scope: string;
+    branch: string;
+    operationIndex: number;
+  }>;
+};
+```
+
+## JobStatus enum
+
+`JobStatus` describes each stage a job passes through after submission.
+
+| Value | Description |
+|---|---|
+| `PENDING` | Job is queued but not yet started |
+| `RUNNING` | Job is currently executing |
+| `WRITE_READY` | Operations written to the store; `JOB_WRITE_READY` event fired |
+| `READ_READY` | Read models have indexed the operations; `JOB_READ_READY` event fired |
+| `FAILED` | Job failed; may be retried |
+
+## Event types
+
+The reactor emits events through `IEventBus`. Subscribe with `eventBus.on(eventType, handler)`.
+
+| Event type constant | When it fires |
+|---|---|
+| `ReactorEventTypes.JOB_PENDING` | A job is added to the queue |
+| `ReactorEventTypes.JOB_RUNNING` | Job execution begins |
+| `ReactorEventTypes.JOB_WRITE_READY` | Operations written to `IOperationStore` |
+| `ReactorEventTypes.JOB_READ_READY` | Read models finish indexing |
+| `ReactorEventTypes.JOB_FAILED` | Job failed permanently |
+| `SyncEventTypes.SYNC_PENDING` | Sync operations are queued for a remote |
+| `SyncEventTypes.SYNC_SUCCEEDED` | All sync operations completed successfully |
+| `SyncEventTypes.SYNC_FAILED` | One or more sync operations failed |
+
+```typescript
+import { ReactorEventTypes, SyncEventTypes } from "@powerhousedao/reactor";
+
+eventBus.on(ReactorEventTypes.JOB_WRITE_READY, ({ jobId, operations }) => {
+  console.log("Write ready:", jobId, operations.length);
+});
+
+eventBus.on(SyncEventTypes.SYNC_FAILED, ({ jobId, errors }) => {
+  console.error("Sync failed:", errors);
+});
+```
+
+## Sync exports
+
+The sync subsystem manages bidirectional document synchronization over channels.
+
+<ResponseField name="ISyncManager" type="interface">
+  Orchestrates channels and cursors. Listens to `JOB_WRITE_READY` events and pushes outbound operations to remotes.
+</ResponseField>
+
+<ResponseField name="IChannel" type="interface">
+  Abstraction for a single sync channel (inbox + outbox). Two concrete implementations are provided: `GqlRequestChannel` (client-initiated polling) and `GqlResponseChannel` (server-side push).
+</ResponseField>
+
+<ResponseField name="SyncBuilder" type="class">
+  Convenience builder for wiring up a `SyncManager` with channels and cursor storage.
+</ResponseField>
+
+<ResponseField name="GqlRequestChannel / GqlResponseChannel" type="classes">
+  GraphQL transport implementations of `IChannel`. `GqlRequestChannel` polls a remote; `GqlResponseChannel` handles incoming push from a remote.
+</ResponseField>
+
+## Storage exports
+
+| Export | Purpose |
+|---|---|
+| `IOperationStore` | Interface for persisting operations and managing revisions |
+| `KyselyOperationStore` | Kysely-backed implementation of `IOperationStore` (uses PGlite by default) |
+| `KyselyDocumentView` | Maintains document snapshots for read queries |
+| `KyselyKeyframeStore` | Stores periodic state snapshots to speed up document rebuilds |
+| `KyselyDocumentIndexer` | Tracks parent–child document relationships |
+| `KyselyWriteCache` | Per-scope write-through cache to avoid redundant operation loads |
+
+### Running migrations
+
+Before using the Kysely storage layer you must run the built-in schema migrations:
+
+```typescript
+import { runMigrations, REACTOR_SCHEMA } from "@powerhousedao/reactor";
+
+await runMigrations(db);
+```
+
+## IProcessor and ProcessorManager
+
+Processors react to `JOB_WRITE_READY` events and can project document state into external stores (relational databases, analytics engines, etc.).
+
+<ResponseField name="IProcessor" type="interface">
+  Contract that a processor must implement: handles write-ready and read-ready events for a specific set of documents.
+</ResponseField>
+
+<ResponseField name="ProcessorManager" type="class">
+  Manages processor lifecycle: registration by factory, activation per drive, and cleanup on shutdown.
+</ResponseField>
+
+```typescript
+import { ProcessorManager } from "@powerhousedao/reactor";
+
+const pm = new ProcessorManager(eventBus);
+await pm.registerFactory("my-package", async (driveHeader) => [
+  new MyAnalyticsProcessor(driveHeader),
+]);
+```

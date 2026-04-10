@@ -1,0 +1,77 @@
+---
+title: "Powerhouse: framework for decentralized document apps"
+description: "Powerhouse is a TypeScript framework for building event-sourced document applications with real-time sync, code generation, and a unified CLI."
+---
+
+Powerhouse is an open-source TypeScript framework for building **decentralized, event-sourced document applications**. It gives you a complete stack: a document model system, a sync engine (Reactor), a GraphQL API server (Switchboard), a visual editor (Connect), code generation tools, and a unified CLI (`ph-cli`) — all in one monorepo.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Build and run your first Powerhouse project in minutes
+  </Card>
+  <Card title="Core concepts" icon="lightbulb" href="/concepts">
+    Understand documents, operations, reactors, and sync
+  </Card>
+  <Card title="Build a document model" icon="file-code" href="/guides/document-model-overview">
+    Define schemas, implement reducers, and generate code
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/reference/cli-overview">
+    Every `ph-cli` command, flag, and option documented
+  </Card>
+</CardGroup>
+
+## What Powerhouse provides
+
+Powerhouse is organized as a pnpm monorepo managed by Nx. It ships several focused packages that work together:
+
+<CardGroup cols={2}>
+  <Card title="document-model" icon="file" href="/reference/document-model">
+    Core event-sourced document primitives: state, actions, reducers, undo/redo
+  </Card>
+  <Card title="Reactor" icon="bolt" href="/reference/reactor">
+    Event-driven storage engine with job queues, read models, and sync
+  </Card>
+  <Card title="Reactor API (Switchboard)" icon="server" href="/reference/reactor-api">
+    Express + GraphQL server for document processing
+  </Card>
+  <Card title="Analytics Engine" icon="chart-bar" href="/reference/analytics-engine">
+    Time-series analytics with browser, Knex, and Postgres backends
+  </Card>
+  <Card title="ph-cli" icon="terminal" href="/reference/cli-overview">
+    Unified CLI: scaffold, generate, run, publish
+  </Card>
+  <Card title="Registry" icon="box" href="/reference/registry">
+    Verdaccio-based npm registry and CDN for Powerhouse packages
+  </Card>
+</CardGroup>
+
+## How it works
+
+<Steps>
+  <Step title="Define a document model">
+    Write a GraphQL schema describing your document's state and operations. The `ph-cli generate` command produces TypeScript types, reducers, editors, and processors from that schema.
+  </Step>
+  <Step title="Implement reducers">
+    Fill in the generated reducer stubs to express how each operation transforms document state. Reducers are pure functions — easy to test, easy to replay.
+  </Step>
+  <Step title="Run the stack">
+    Use `ph-cli vetra` or `ph-cli switchboard` to start a local Reactor + Switchboard server. Open Connect Studio to interact with your documents visually.
+  </Step>
+  <Step title="Build processors and editors">
+    Generate analytics processors, relational DB processors, and custom React editors to extend your document model with business logic and custom UI.
+  </Step>
+  <Step title="Publish your package">
+    Bundle your document models, editors, and processors into an npm package and publish it to the Powerhouse registry for others to install with `ph install`.
+  </Step>
+</Steps>
+
+## Key design principles
+
+- **Event-sourced by default** — every document is a log of immutable operations. State is always derived from history, enabling undo/redo, audit trails, and conflict-free sync.
+- **Schema-first code generation** — define your data model once in GraphQL SDL; `codegen` handles all the boilerplate.
+- **Offline-first sync** — the Reactor's `ISyncManager` exchanges operation batches between nodes, supporting offline work with eventual consistency.
+- **Extensible plugin system** — add document models, processors, subgraphs, and editors as npm packages installed with `ph install`.
+
+<Note>
+  The full developer academy (tutorials, architecture deep-dives, and walkthroughs) is available at [academy.vetra.io](https://academy.vetra.io).
+</Note>

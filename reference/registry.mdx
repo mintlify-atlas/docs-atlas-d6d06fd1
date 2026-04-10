@@ -1,0 +1,270 @@
+---
+title: "Powerhouse registry: npm registry, CDN, and webhooks"
+description: "API reference for the Powerhouse package registry. Documents the /packages, /cdn, and webhook endpoints, plus CLI options and Docker deployment."
+---
+
+`@powerhousedao/registry` is a Verdaccio-based npm registry combined with a CDN for serving ESM bundles. It lets you publish Powerhouse document model packages, install them with a standard npm client, and serve pre-built browser-compatible bundles via dynamic `import()` — all from a single server. You can run it locally with the `ph-registry` CLI or deploy it as a Docker container.
+
+## Installation
+
+Install the registry globally:
+
+<CodeGroup>
+
+```bash npm
+npm install -g @powerhousedao/registry
+```
+
+```bash pnpm
+pnpm add -g @powerhousedao/registry
+```
+
+```bash yarn
+yarn global add @powerhousedao/registry
+```
+
+</CodeGroup>
+
+## CLI
+
+Start the registry server:
+
+```bash
+ph-registry --port 8080 --storage-dir ./storage --cdn-cache-dir ./cdn-cache
+```
+
+### CLI options
+
+Every option also accepts an environment variable for container deployments.
+
+| Option | Env variable | Default | Description |
+|---|---|---|---|
+| `--port` | `PORT` | `8080` | Port to listen on |
+| `--storage-dir` | `REGISTRY_STORAGE` | `./storage` | Verdaccio storage directory |
+| `--cdn-cache-dir` | `REGISTRY_CDN_CACHE` | `./cdn-cache` | CDN cache directory |
+| `--uplink` | `REGISTRY_UPLINK` | — | Upstream npm registry URL for proxying |
+| `--web-enabled` | `REGISTRY_WEB` | `true` | Enable the Verdaccio web UI |
+| `--webhook` | `REGISTRY_WEBHOOKS` | — | Comma-separated webhook URLs to notify on publish |
+| `--s3-bucket` | `S3_BUCKET` | — | S3 bucket name for storage |
+| `--s3-endpoint` | `S3_ENDPOINT` | — | S3 endpoint URL |
+| `--s3-region` | `S3_REGION` | — | AWS region |
+| `--s3-access-key-id` | `S3_ACCESS_KEY_ID` | — | AWS access key ID |
+| `--s3-secret-access-key` | `S3_SECRET_ACCESS_KEY` | — | AWS secret access key |
+| `--s3-key-prefix` | `S3_KEY_PREFIX` | — | Key prefix for S3 objects |
+| `--s3-force-path-style` | `S3_FORCE_PATH_STYLE` | `true` | Force path-style S3 URLs (required for MinIO) |
+
+## Publishing packages
+
+Publish a package to the registry with the standard npm publish command, pointing the registry flag at your server:
+
+```bash
+npm publish --registry http://localhost:8080/
+```
+
+When a package is published, the CDN cache for that package is automatically invalidated and the new bundle is extracted immediately.
+
+## REST API
+
+### Package endpoints
+
+#### GET /packages
+
+Returns a JSON array of all discovered packages.
+
+```bash
+curl http://localhost:8080/packages
+```
+
+Filter by document type:
+
+```bash
+curl "http://localhost:8080/packages?documentType=powerhouse/budget-statement"
+```
+
+<ParamField path="query.documentType" type="string">
+  Filter results to packages that contain a specific document type string.
+</ParamField>
+
+#### GET /packages/by-document-type
+
+Returns an array of package names that contain the specified document type.
+
+```bash
+curl "http://localhost:8080/packages/by-document-type?type=powerhouse/budget-statement"
+```
+
+<ParamField path="query.type" type="string" required>
+  The document type identifier to look up.
+</ParamField>
+
+#### GET /packages/:name
+
+Returns metadata for a single package. Supports scoped package names.
+
+```bash
+curl http://localhost:8080/packages/@powerhousedao/budget-model
+```
+
+<ParamField path="path.name" type="string" required>
+  Package name, including scope if applicable (e.g. `@powerhousedao/budget-model`).
+</ParamField>
+
+### CDN endpoint
+
+#### GET /-/cdn/:packageName/:filePath
+
+Serves a file from the CDN cache for browser-side dynamic imports. On the first request for a package, the server fetches and extracts the tarball from Verdaccio. Files are resolved from the package root, then the `cdn/`, `dist/cdn/`, and `dist/` subdirectories in order.
+
+```javascript
+const mod = await import("http://localhost:8080/-/cdn/@powerhousedao/budget-model/index.js");
+```
+
+<ParamField path="path.packageName" type="string" required>
+  Package name. Scoped packages use the full scope notation (e.g. `@powerhousedao%2Fbudget-model`).
+</ParamField>
+
+<ParamField path="path.filePath" type="string" required>
+  Relative path to the file within the package.
+</ParamField>
+
+### Publish notifications
+
+When a package is published, the registry notifies subscribers in real time via Server-Sent Events and webhooks.
+
+#### GET /-/events
+
+Opens a persistent SSE connection. The server emits a `connected` event on initial connection, then a `publish` event for every subsequent publish.
+
+```typescript
+const source = new EventSource("http://localhost:8080/-/events");
+
+source.addEventListener("connected", () => {
+  console.log("Listening for publish events");
+});
+
+source.addEventListener("publish", (e) => {
+  const { packageName, version } = JSON.parse(e.data);
+  console.log(`${packageName}@${version} published`);
+});
+```
+
+`publish` event payload:
+
+<ResponseField name="packageName" type="string">
+  The published package name, including scope.
+</ResponseField>
+
+<ResponseField name="version" type="string">
+  The published version string, e.g. `"1.2.3"`.
+</ResponseField>
+
+### Webhook endpoints
+
+Webhooks are persisted to disk and survive server restarts. You can also supply predefined webhook URLs via the `--webhook` CLI flag; predefined webhooks cannot be removed at runtime.
+
+#### GET /-/webhooks
+
+Returns all registered webhooks (both predefined and dynamically added).
+
+#### POST /-/webhooks
+
+Registers a new webhook. Returns `201` on success; duplicate endpoints are silently ignored.
+
+Request body:
+
+```json
+{
+  "endpoint": "https://example.com/hook",
+  "headers": { "X-Token": "secret" }
+}
+```
+
+<ParamField path="body.endpoint" type="string" required>
+  The URL the registry will POST to on each publish event.
+</ParamField>
+
+<ParamField path="body.headers" type="object">
+  Optional headers to include in the webhook request (e.g. for authentication tokens).
+</ParamField>
+
+#### DELETE /-/webhooks
+
+Removes a dynamically registered webhook. Returns `204` on success, `404` if the endpoint is not found. Predefined webhooks cannot be deleted.
+
+Request body:
+
+```json
+{ "endpoint": "https://example.com/hook" }
+```
+
+When a package is published, the registry delivers a POST to each registered endpoint with:
+
+```json
+{ "packageName": "@scope/pkg", "version": "1.0.0" }
+```
+
+## npm protocol
+
+All standard npm operations (install, publish, unpublish, dist-tags, etc.) are proxied to Verdaccio. Configure your npm client once:
+
+```bash
+npm config set registry http://localhost:8080/
+```
+
+Or scope it to a specific organization:
+
+```bash
+npm config set @powerhousedao:registry http://localhost:8080/
+```
+
+## Docker deployment
+
+### Build
+
+```bash
+# Latest published version
+docker build -t ph-registry .
+
+# Specific version
+docker build --build-arg TAG=6.0.0-dev.112 -t ph-registry .
+```
+
+The `TAG` build argument controls which npm version of `@powerhousedao/registry` to install inside the image. It defaults to `latest`.
+
+### Run
+
+```bash
+docker run -p 4873:4873 -v ph-data:/data ph-registry
+```
+
+### Environment variables
+
+Pass configuration with `-e` flags:
+
+```bash
+docker run -p 4873:4873 -v ph-data:/data \
+  -e REGISTRY_UPLINK=https://registry.npmjs.org \
+  -e S3_BUCKET=my-registry-bucket \
+  -e S3_REGION=us-east-1 \
+  -e S3_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE \
+  -e S3_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG \
+  ph-registry
+```
+
+Or supply an env file:
+
+```bash
+docker run -p 4873:4873 -v ph-data:/data --env-file .env ph-registry
+```
+
+### CLI arguments in Docker
+
+Because the image uses `ENTRYPOINT`, you can pass CLI flags directly to `docker run`. CLI arguments take precedence over environment variables.
+
+```bash
+docker run -p 8080:8080 -v ph-data:/data ph-registry \
+  --port 8080 \
+  --uplink https://registry.npmjs.org
+```
+
+See the [CLI options table](#cli-options) above for all supported flags and their corresponding environment variables.

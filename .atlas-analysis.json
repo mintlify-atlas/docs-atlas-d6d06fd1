@@ -1,0 +1,117 @@
+{
+  "projectType": "framework",
+  "projectName": "Powerhouse",
+  "projectDescription": "A TypeScript monorepo framework for building decentralized, event-sourced document applications with a CLI, code generation, real-time sync, and a full application suite.",
+  "theme": "palm",
+  "primaryColor": "#2563EB",
+  "lightColor": "#EFF6FF",
+  "darkColor": "#1E3A8A",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "concepts"
+            ]
+          },
+          {
+            "group": "Building Document Models",
+            "pages": [
+              "guides/document-model-overview",
+              "guides/define-schema",
+              "guides/implement-reducers",
+              "guides/codegen",
+              "guides/versioning"
+            ]
+          },
+          {
+            "group": "Building Editors & Processors",
+            "pages": [
+              "guides/editors",
+              "guides/processors",
+              "guides/analytics-processor",
+              "guides/relational-db-processor"
+            ]
+          },
+          {
+            "group": "Running the Stack",
+            "pages": [
+              "guides/connect",
+              "guides/switchboard",
+              "guides/docker-deployment"
+            ]
+          },
+          {
+            "group": "Authentication & Identity",
+            "pages": [
+              "guides/identity-login",
+              "guides/access-tokens",
+              "guides/authorization"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "CLI Reference",
+            "pages": [
+              "reference/cli-overview",
+              "reference/cli-generate",
+              "reference/cli-vetra",
+              "reference/cli-connect",
+              "reference/cli-switchboard"
+            ]
+          },
+          {
+            "group": "Packages",
+            "pages": [
+              "reference/document-model",
+              "reference/reactor",
+              "reference/reactor-api",
+              "reference/analytics-engine",
+              "reference/registry"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "reference/powerhouse-config",
+              "reference/environment-variables"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Event-sourced document model system with undo/redo and operation history",
+    "Reactor: event-driven document storage engine with sync, read models, and job queues",
+    "Code generation (codegen) for TypeScript types, GraphQL schemas, editors, and processors",
+    "ph-cli: unified CLI for scaffolding, running, building, and publishing Powerhouse projects",
+    "Switchboard: GraphQL API server for document processing and real-time synchronization",
+    "Connect: web/desktop document editor application with plugin architecture",
+    "Analytics engine with time-series querying across multiple storage backends",
+    "Package registry (Verdaccio-based) with CDN and SSE publish notifications",
+    "MCP (Model Context Protocol) server for AI-assisted document model operations",
+    "Renown-based identity and authentication using DID and Ethereum wallets"
+  ],
+  "publicApiSurface": [
+    "document-model: PHDocument, reducer(), actions, createDocument(), setName(), undo(), redo(), prune()",
+    "@powerhousedao/reactor: Reactor, ReactorBuilder, ReactorClient, ReactorClientBuilder",
+    "@powerhousedao/reactor: IReactor, IQueue, IOperationStore, IDocumentView, ISyncManager, IEventBus",
+    "@powerhousedao/reactor: SearchFilter, ConsistencyToken, JobStatus, SyncStatus",
+    "@powerhousedao/reactor-api: startAPI(reactor, options)",
+    "@powerhousedao/codegen: DocumentModelGeneration, GraphQL schema generation",
+    "@powerhousedao/analytics-engine-core: AnalyticsStore, AnalyticsQuery",
+    "@powerhousedao/registry: GET /packages, GET /-/cdn/:pkg/:file, POST /-/webhooks",
+    "ph-cli commands: generate, vetra, connect, switchboard, login, access-token, install, uninstall, inspect, list",
+    "@powerhousedao/reactor-mcp: MCP server for document model creation via AI agents"
+  ]
+}

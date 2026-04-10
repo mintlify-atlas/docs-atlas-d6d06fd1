@@ -1,0 +1,93 @@
+---
+title: "Set up your Powerhouse CLI identity"
+description: "Authenticate ph-cli with your Ethereum wallet using Renown. Generates a DID keypair and links it to your address for signed API requests."
+---
+
+When you run `ph login`, the CLI generates a cryptographic keypair and opens your browser to [Renown](https://www.renown.id), a decentralized identity service. You sign a message with your Ethereum wallet, which links your wallet address to the CLI's DID (Decentralized Identifier). From that point forward, the CLI can sign API requests on behalf of your Ethereum identity — no password required.
+
+## What a CLI identity is
+
+Your CLI identity is a DID keypair stored at `.ph/.keypair.json` in your home directory. The DID takes the form `did:key:z6Mk...` and acts as the CLI's self-sovereign identifier.
+
+When you complete the Renown authentication flow, the CLI stores a verifiable credential linking your Ethereum address to that DID at `.ph/.renown.json`. Later, `ph access-token` reads both files to sign JWT bearer tokens that carry your Ethereum address as a credential subject.
+
+<Info>
+  If you only need to generate bearer tokens for API authentication and don't need to link an Ethereum address, the keypair alone is sufficient. Run `ph login` without completing the browser flow and a keypair will still be generated.
+</Info>
+
+## Log in with Renown
+
+<Steps>
+  <Step title="Run ph login">
+    ```bash
+    ph login
+    ```
+
+    The CLI generates a keypair (if one doesn't already exist at `~/.ph/.keypair.json`) and opens your default browser to the Renown authentication page at `https://www.renown.id`.
+  </Step>
+  <Step title="Connect your Ethereum wallet">
+    On the Renown page, connect the Ethereum wallet you want to associate with this CLI identity. Renown will ask you to sign a message — this signature proves wallet ownership without exposing your private key.
+  </Step>
+  <Step title="Authorize the CLI DID">
+    Renown links your wallet address to the CLI's DID and issues a verifiable credential. The credential is written to `~/.ph/.renown.json`. Your browser can close after this step.
+  </Step>
+</Steps>
+
+<Note>
+  The authentication flow times out after 300 seconds (5 minutes) by default. If you need more time, use `--timeout <seconds>`.
+</Note>
+
+## Check and manage your identity
+
+After logging in, use these flags to inspect or clear your credentials.
+
+<CodeGroup>
+
+```bash Check status
+ph login --status
+```
+
+```bash Show your DID
+ph login --show-did
+```
+
+```bash Log out
+ph login --logout
+```
+
+</CodeGroup>
+
+- `--status` prints whether you are currently authenticated and which Ethereum address is linked.
+- `--show-did` prints your CLI DID (`did:key:z6Mk...`) and exits. Useful when you need to share your DID with a Switchboard admin who is configuring access control.
+- `--logout` clears `~/.ph/.renown.json`. Your keypair at `~/.ph/.keypair.json` is preserved so you can re-authenticate without generating a new DID.
+
+## Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--renown-url <url>` | `https://www.renown.id` | Override the Renown server URL. Set `PH_CONNECT_RENOWN_URL` instead to persist the override across sessions. |
+| `--timeout <seconds>` | `300` | How long to wait for the browser authentication flow before giving up. |
+
+## Where credentials are stored
+
+| File | Contents |
+|------|----------|
+| `~/.ph/.keypair.json` | Your CLI's private/public key pair. Never share this file. |
+| `~/.ph/.renown.json` | The verifiable credential linking your Ethereum address to your DID. |
+
+<Warning>
+  Keep `~/.ph/.keypair.json` private. Anyone with access to this file can sign tokens as your CLI identity. If you suspect it has been compromised, run `ph login --logout` followed by `ph login` to generate a new keypair.
+</Warning>
+
+## Next steps
+
+Once your identity is set up, you can generate bearer tokens to authenticate API requests:
+
+<CardGroup cols={2}>
+  <Card title="Generate access tokens" icon="key" href="/guides/access-tokens">
+    Create JWT bearer tokens from your CLI identity for use with Switchboard's GraphQL API
+  </Card>
+  <Card title="Configure authorization" icon="shield" href="/guides/authorization">
+    Assign Ethereum addresses to guest, user, and admin roles on your Switchboard instance
+  </Card>
+</CardGroup>

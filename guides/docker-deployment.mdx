@@ -1,0 +1,189 @@
+---
+title: "Deploy Powerhouse with Docker Compose"
+description: "Run Switchboard and Connect in Docker for production deployments. Configure storage, authentication, and networking with environment variables."
+---
+
+The Powerhouse monorepo ships a `docker-compose.yml` that runs Switchboard, Connect, and PostgreSQL as a coordinated set of services. This is the recommended path for production deployments: each service uses an official pre-built image, health checks gate service startup order, and all configuration flows through environment variables.
+
+## Prerequisites
+
+- Docker Engine 20.10.0 or later
+- Docker Compose 2.0.0 or later
+
+Check your versions:
+
+```bash
+docker --version
+docker compose version
+```
+
+## Services overview
+
+The `docker-compose.yml` defines three services:
+
+| Service | Image | Default port | Description |
+|---|---|---|---|
+| `connect` | `ghcr.io/powerhouse-inc/powerhouse/connect:latest` | `3000` (host) | Web document editor |
+| `switchboard` | `ghcr.io/powerhouse-inc/powerhouse/switchboard:latest` | `4000` (host) | GraphQL document server |
+| `postgres` | `postgres:16.1` | `5444` (host) | Shared PostgreSQL database |
+
+Both `connect` and `switchboard` depend on `postgres` and wait for its health check before starting.
+
+## Starting the stack
+
+<Steps>
+  <Step title="Pull images and start all services">
+    From the directory containing your `docker-compose.yml`, run:
+
+    ```bash
+    docker compose up
+    ```
+
+    Add `-d` to run in the background:
+
+    ```bash
+    docker compose up -d
+    ```
+  </Step>
+  <Step title="Verify services are healthy">
+    Check that all containers are running and healthy:
+
+    ```bash
+    docker compose ps
+    ```
+
+    Switchboard's health endpoint is available at `http://localhost:4000/health`. Connect's is at `http://localhost:3000/health`.
+  </Step>
+  <Step title="Open Connect">
+    Navigate to `http://localhost:3000` to open the Connect document editor. It connects to Switchboard automatically via the shared Docker network.
+  </Step>
+</Steps>
+
+## Working with individual services
+
+You can start, stop, or rebuild individual services without affecting the rest of the stack:
+
+```bash
+# Start only Switchboard (and its postgres dependency)
+docker compose up switchboard
+
+# Start only Connect (and its postgres dependency)
+docker compose up connect
+
+# View logs for a specific service
+docker compose logs -f switchboard
+docker compose logs -f connect
+
+# Rebuild and restart a service after changing its config
+docker compose up -d --build switchboard
+```
+
+## Environment variable reference
+
+Configure services by adding an `.env` file next to your `docker-compose.yml`, or by passing variables directly in the `environment` section.
+
+### Switchboard
+
+| Variable | Description | Example |
+|---|---|---|
+| `DATABASE_URL` | PostgreSQL connection string | `postgres://postgres:postgres@postgres:5432/postgres` |
+| `PH_REACTOR_DATABASE_URL` | Overrides `DATABASE_URL` for the Reactor engine | `postgres://postgres:postgres@postgres:5432/postgres` |
+| `REDIS_URL` | Redis connection URL for caching | `redis://redis:6379` |
+| `PORT` | Port inside the container (default `4001`) | `4001` |
+| `PH_PACKAGES` | Comma-separated package names to load | `@my-org/budget-model,@my-org/invoice-model` |
+| `PH_SWITCHBOARD_AUTH_ENABLED` | Enable address-based authentication | `true` |
+| `PH_SWITCHBOARD_ADMINS_LIST` | Comma-separated admin Ethereum addresses | `0xAbc...,0xDef...` |
+| `PH_SWITCHBOARD_USERS_LIST` | Comma-separated user Ethereum addresses | `0x123...,0x456...` |
+| `PH_SWITCHBOARD_GUESTS_LIST` | Comma-separated guest Ethereum addresses | `0x789...` |
+
+### Connect
+
+| Variable | Description | Example |
+|---|---|---|
+| `DATABASE_URL` | PostgreSQL connection string | `postgres://postgres:postgres@postgres:5432/postgres` |
+| `BASE_PATH` | Base URL path for the Connect web app | `/` |
+| `PH_PACKAGES` | Comma-separated package names to load | `@my-org/budget-model` |
+
+## Production configuration
+
+For a production deployment, replace the default credentials and add authentication. Create a `.env` file:
+
+```bash
+# PostgreSQL
+POSTGRES_PASSWORD=your-secure-password
+POSTGRES_USER=powerhouse
+POSTGRES_DB=powerhouse
+
+# Switchboard
+DATABASE_URL=postgres://powerhouse:your-secure-password@postgres:5432/powerhouse
+PH_SWITCHBOARD_AUTH_ENABLED=true
+PH_SWITCHBOARD_ADMINS_LIST=0xYourAdminAddress
+PH_PACKAGES=@my-org/budget-model
+
+# Connect
+BASE_PATH=/
+```
+
+Then start the stack:
+
+```bash
+docker compose up -d
+```
+
+<Warning>
+  Never commit `.env` files with real credentials to version control. Use a secrets manager or your CI/CD platform's secret store for production values.
+</Warning>
+
+## Loading document model packages
+
+Both Switchboard and Connect can load additional document model packages at runtime. Set `PH_PACKAGES` to a comma-separated list of npm package names:
+
+```bash
+PH_PACKAGES=@my-org/budget-model,@my-org/invoice-model docker compose up -d
+```
+
+Packages are installed automatically when each container starts. For custom or private packages, build a custom Docker image that includes your packages:
+
+```dockerfile
+FROM ghcr.io/powerhouse-inc/powerhouse/switchboard:latest
+RUN npm install @my-org/budget-model
+```
+
+Then reference your custom image in `docker-compose.yml`:
+
+```yaml
+services:
+  switchboard:
+    image: my-org/switchboard-custom:latest
+    environment:
+      - DATABASE_URL=postgres://postgres:postgres@postgres:5432/postgres
+      - PH_PACKAGES=@my-org/budget-model
+```
+
+## Health checks
+
+Both Connect and Switchboard include health checks in the Compose file. You can query them directly:
+
+```bash
+# Switchboard
+curl http://localhost:4000/health
+
+# Connect
+curl http://localhost:3000/health
+```
+
+The Compose orchestrator uses these endpoints to gate startup: `switchboard` will not start until `postgres` passes its health check, and `connect` similarly waits on `postgres`.
+
+## Stopping and cleaning up
+
+```bash
+# Stop all services (preserves volumes)
+docker compose down
+
+# Stop and remove all data volumes
+docker compose down -v
+```
+
+<Note>
+  `docker compose down -v` permanently deletes the PostgreSQL data volume. Only use it when you intend to start fresh.
+</Note>

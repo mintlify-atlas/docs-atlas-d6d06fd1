@@ -1,0 +1,187 @@
+---
+title: "ph-cli switchboard: run the document API server"
+description: "Start a local Switchboard GraphQL server for document processing. Supports PostgreSQL, Redis, HTTPS, identity auth, and package loading."
+---
+
+`ph switchboard` starts a standalone Switchboard instance — the document processing engine at the core of Powerhouse. Switchboard exposes a GraphQL API that Connect Studio and any other client can use to read and write documents, run processors, and subscribe to real-time updates. Use this command when you want to run Switchboard independently of Connect Studio, for example in a CI environment, behind a reverse proxy, or as part of a Docker compose stack.
+
+<Tip>
+  For local development where you want both Switchboard and Connect Studio running together, consider `ph vetra` instead — it wires them up automatically.
+</Tip>
+
+## Usage
+
+```bash
+ph switchboard [options]
+```
+
+## Options
+
+<ParamField path="--port" type="number" default="4001">
+  Port to host the GraphQL API on.
+</ParamField>
+
+<ParamField path="--packages" type="string">
+  Comma-separated list of package names to load. Environment variable: `PH_PACKAGES`.
+</ParamField>
+
+<ParamField path="--remote-drives" type="string">
+  Comma-separated list of remote drive URLs to connect to.
+</ParamField>
+
+<ParamField path="--db-path" type="string">
+  Path to the SQLite database file. Use this to persist documents between restarts when not using PostgreSQL.
+</ParamField>
+
+<ParamField path="--base-path" type="string">
+  Base path for all API endpoints. Sets the `BASE_PATH` environment variable internally.
+</ParamField>
+
+<ParamField path="--keypair-path" type="string">
+  Path to a custom keypair file for identity. Defaults to `~/.ph/keypair.json`.
+</ParamField>
+
+<ParamField path="--https-key-file" type="string">
+  Path to the SSL key file. Required when `--https` is set.
+</ParamField>
+
+<ParamField path="--https-cert-file" type="string">
+  Path to the SSL certificate file. Required when `--https` is set.
+</ParamField>
+
+<ParamField path="--vetra-drive-id" type="string" default="vetra">
+  ID to use for the Vetra drive when `--use-vetra-drive` is set.
+</ParamField>
+
+## Flags
+
+<ParamField path="--https" type="boolean">
+  Serve the API over HTTPS. Requires `--https-key-file` and `--https-cert-file`.
+</ParamField>
+
+<ParamField path="--dev" type="boolean">
+  Enable development mode to load local packages from the current project.
+</ParamField>
+
+<ParamField path="--ignore-local" type="boolean">
+  Do not load local packages from the current project. Environment variable: `PH_DISABLE_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--use-identity" type="boolean">
+  Enable identity using the keypair from `ph login` (reads `~/.ph/keypair.json`).
+</ParamField>
+
+<ParamField path="--require-identity" type="boolean">
+  Require an existing keypair; fail if one is not found. Implies `--use-identity`.
+</ParamField>
+
+<ParamField path="--migrate" type="boolean">
+  Run pending database migrations and exit without starting the server.
+</ParamField>
+
+<ParamField path="--migrate-status" type="boolean">
+  Show the current database migration status and exit without starting the server.
+</ParamField>
+
+<ParamField path="--mcp" type="boolean" default="true">
+  Enable the MCP (Model Context Protocol) route at `/mcp`.
+</ParamField>
+
+<ParamField path="--use-vetra-drive" type="boolean" default="false">
+  Create and use a Vetra drive on startup.
+</ParamField>
+
+<ParamField path="--debug" type="boolean">
+  Log all arguments passed to this command before running.
+</ParamField>
+
+<ParamField path="--help, -h" type="boolean">
+  Print usage information and exit.
+</ParamField>
+
+## Examples
+
+### Start on the default port
+
+```bash
+ph switchboard
+```
+
+Connect Studio and other clients can now reach the GraphQL API at `http://localhost:4001/graphql`.
+
+### Start on a custom port
+
+```bash
+ph switchboard --port 4002
+```
+
+### Load a package
+
+```bash
+ph switchboard --packages @powerhousedao/my-document-model
+```
+
+### Connect to remote drives
+
+```bash
+ph switchboard --remote-drives https://switchboard.example.com/drives/abc123
+```
+
+### Run with HTTPS
+
+```bash
+ph switchboard \
+  --https \
+  --https-key-file ./certs/server.key \
+  --https-cert-file ./certs/server.crt
+```
+
+### Enable identity authentication
+
+First run `ph login` to generate or link your keypair, then start Switchboard with identity enabled:
+
+```bash
+ph login
+ph switchboard --use-identity
+```
+
+To make authentication mandatory (reject requests without a valid bearer token):
+
+```bash
+ph switchboard --require-identity
+```
+
+### Run database migrations
+
+Apply any pending migrations without starting the server:
+
+```bash
+ph switchboard --migrate
+```
+
+Check migration status without applying anything:
+
+```bash
+ph switchboard --migrate-status
+```
+
+### Use a custom database path
+
+```bash
+ph switchboard --db-path ./data/switchboard.db
+```
+
+---
+
+## Related commands
+
+The following commands are covered in their own guide pages. See the links below for full details.
+
+| Command | Summary |
+|---|---|
+| `ph login` | Authenticate with Renown using your Ethereum wallet. Generates or loads a keypair used by `--use-identity`. See the [identity and login guide](/guides/identity-login). |
+| `ph access-token` | Generate a JWT bearer token from your CLI identity for use with the Switchboard API. See the [access tokens guide](/guides/access-tokens). |
+| `ph install` | Add Powerhouse packages to your project and update `powerhouse.config.json`. See the [authorization guide](/guides/authorization). |
+| `ph uninstall` | Remove Powerhouse packages from your project. |
+| `ph inspect` | Examine the structure, dependencies, and metadata of an installed Powerhouse package. |
+| `ph list` | List all Powerhouse packages registered in `powerhouse.config.json`. |

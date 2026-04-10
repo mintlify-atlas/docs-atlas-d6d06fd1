@@ -1,0 +1,162 @@
+---
+title: "Deploy Switchboard as your document server"
+description: "Switchboard is the Powerhouse GraphQL document server. Run it locally with ph-cli switchboard or deploy it with Docker for production use."
+---
+
+Switchboard is the server-side engine of the Powerhouse stack. It combines the Reactor event-processing core with an Express/GraphQL API layer, giving document editors a durable, queryable backend for all document operations. You can run it locally during development with a single CLI command, or deploy it as a Docker container for production.
+
+## Starting Switchboard locally
+
+Run `ph switchboard` from your project root:
+
+```bash
+ph switchboard
+```
+
+The server starts on port `4001` by default and exposes:
+
+- `POST /graphql` — the primary GraphQL endpoint for document operations
+- `GET /graphql` — the GraphQL playground (development only)
+- `GET /health` — health check
+
+## Key flags
+
+| Flag | Option / env | Default | Description |
+|---|---|---|---|
+| `--port` | `PORT` | `4001` | Port to listen on |
+| `--packages` | `PH_PACKAGES` | — | Comma-separated npm package names to load |
+| `--remote-drives` | — | — | Remote drive URLs to sync with |
+| `--use-identity` | — | false | Sign requests with your keypair from `ph login` |
+| `--require-identity` | — | false | Fail on startup if no keypair is found |
+| `--db-path` | — | `./.ph/drive-storage` | Path or connection URL for the database |
+| `--migrate` | — | — | Run database migrations and exit |
+| `--migrate-status` | — | — | Show migration status and exit |
+| `--https` | — | — | Enable HTTPS (requires `--https-key-file` and `--https-cert-file`) |
+
+## Database backends
+
+Switchboard supports two storage backends.
+
+### PGlite (default)
+
+Out of the box, Switchboard uses PGlite — an embedded SQLite-compatible database stored at `./.ph/drive-storage`. No external database is required. Migrations run automatically on startup.
+
+This is the right choice for local development and simple single-node deployments.
+
+### PostgreSQL
+
+For production or multi-node deployments, connect Switchboard to a PostgreSQL database:
+
+```bash
+ph switchboard --db-path postgresql://user:pass@localhost:5432/switchboard
+```
+
+Or set the environment variable:
+
+```bash
+DATABASE_URL=postgresql://user:pass@localhost:5432/switchboard ph switchboard
+```
+
+If you set `PH_REACTOR_DATABASE_URL`, it takes precedence over `DATABASE_URL`.
+
+<Note>
+  With PostgreSQL, migrations do **not** run automatically. You must run them before starting the server, or as part of your deployment pipeline.
+</Note>
+
+## Running database migrations
+
+For PostgreSQL deployments, run migrations explicitly before starting the server:
+
+```bash
+ph switchboard --db-path postgresql://user:pass@localhost:5432/switchboard --migrate
+ph switchboard --db-path postgresql://user:pass@localhost:5432/switchboard
+```
+
+To check which migrations have been applied:
+
+```bash
+ph switchboard --db-path postgresql://user:pass@localhost:5432/switchboard --migrate-status
+```
+
+The migration commands look for a PostgreSQL URL in this order:
+
+1. `PH_REACTOR_DATABASE_URL`
+2. `DATABASE_URL`
+3. `powerhouse.config.json` → `switchboard.database.url`
+
+If none of these resolve to a PostgreSQL URL, migrations are skipped (PGlite handles them automatically).
+
+## Environment variables
+
+| Variable | Description | Default |
+|---|---|---|
+| `PORT` | Server port | `4001` |
+| `DATABASE_URL` | Database connection string or PGlite path | `./.ph/drive-storage` |
+| `PH_REACTOR_DATABASE_URL` | PostgreSQL URL — takes precedence over `DATABASE_URL` | — |
+| `REDIS_URL` | Redis connection URL for caching | — |
+| `REDIS_TLS_URL` | Redis TLS connection URL | — |
+| `PH_PACKAGES` | Comma-separated package names to load | — |
+| `SENTRY_DSN` | Sentry DSN for error tracking | — |
+| `FEATURE_REACTORV2_ENABLED` | Enable Reactor v2 subgraph | `false` |
+
+## Loading document model packages
+
+Pass `--packages` to load npm packages that register document models, processors, and subgraphs with the Reactor:
+
+```bash
+ph switchboard --packages @my-org/budget-model,@my-org/invoice-model
+```
+
+The same option is available via the `PH_PACKAGES` environment variable, which is particularly useful in Docker deployments:
+
+```bash
+PH_PACKAGES=@my-org/budget-model,@my-org/invoice-model ph switchboard
+```
+
+## Authentication
+
+Switchboard supports Ethereum-address-based authentication with three roles: guests, users, and admins. Authentication is disabled by default.
+
+To enable it, set the address lists via environment variables:
+
+```bash
+PH_SWITCHBOARD_AUTH_ENABLED=true \
+PH_SWITCHBOARD_ADMINS_LIST="0xYourAdminAddress" \
+PH_SWITCHBOARD_USERS_LIST="0xUser1,0xUser2" \
+PH_SWITCHBOARD_GUESTS_LIST="0xGuest1" \
+ph switchboard
+```
+
+To authenticate requests with your CLI identity (from `ph login`), add `--use-identity`:
+
+```bash
+ph switchboard --use-identity
+```
+
+<Tip>
+  Generate a bearer token for API requests with `ph access-token`, then pass it as `Authorization: Bearer <token>` to the GraphQL endpoint.
+</Tip>
+
+## Connecting to remote drives
+
+To sync with drives hosted on another Switchboard instance, pass `--remote-drives`:
+
+```bash
+ph switchboard --remote-drives https://remote.example.com/d/drive-id-1,https://remote.example.com/d/drive-id-2
+```
+
+## GraphQL API
+
+Once running, you can query Switchboard directly. Here is a minimal example using curl:
+
+```bash
+curl -X POST http://localhost:4001/graphql \
+  -H "Content-Type: application/json" \
+  -d '{"query": "{ drives { id name } }"}'
+```
+
+The health endpoint returns `200 OK` when the server is ready:
+
+```bash
+curl http://localhost:4001/health
+```

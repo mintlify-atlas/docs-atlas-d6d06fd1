@@ -1,97 +1,77 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Powerhouse: framework for decentralized document apps"
+description: "Powerhouse is a TypeScript framework for building event-sourced document applications with real-time sync, code generation, and a unified CLI tool."
 ---
 
-## Setting up
+Powerhouse is an open-source TypeScript framework for building **decentralized, event-sourced document applications**. It gives you a complete stack: a document model system, a sync engine (Reactor), a GraphQL API server (Switchboard), a visual editor (Connect), code generation tools, and a unified CLI (`ph-cli`) — all in one monorepo.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Build and run your first Powerhouse project in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Core concepts" icon="lightbulb" href="/concepts">
+    Understand documents, operations, reactors, and sync
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Build a document model" icon="file-code" href="/guides/document-model-overview">
+    Define schemas, implement reducers, and generate code
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="CLI reference" icon="terminal" href="/reference/cli-overview">
+    Every `ph-cli` command, flag, and option documented
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What Powerhouse provides
 
-Everything you need to create world-class documentation.
+Powerhouse is organized as a pnpm monorepo managed by Nx. It ships several focused packages that work together:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={2}>
+  <Card title="document-model" icon="file" href="/reference/document-model">
+    Core event-sourced document primitives: state, actions, reducers, undo/redo
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Reactor" icon="bolt" href="/reference/reactor">
+    Event-driven storage engine with job queues, read models, and sync
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Reactor API (Switchboard)" icon="server" href="/reference/reactor-api">
+    Express + GraphQL server for document processing
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="Analytics Engine" icon="chart-bar" href="/reference/analytics-engine">
+    Time-series analytics with browser, Knex, and Postgres backends
   </Card>
-</Columns>
+  <Card title="ph-cli" icon="terminal" href="/reference/cli-overview">
+    Unified CLI: scaffold, generate, run, publish
+  </Card>
+  <Card title="Registry" icon="box" href="/reference/registry">
+    Verdaccio-based npm registry and CDN for Powerhouse packages
+  </Card>
+</CardGroup>
 
-## Need inspiration?
+## How it works
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Define a document model">
+    Write a GraphQL schema describing your document's state and operations. The `ph generate` command produces TypeScript types, reducers, editors, and processors from that schema.
+  </Step>
+  <Step title="Implement reducers">
+    Fill in the generated reducer stubs to express how each operation transforms document state. Reducers are pure functions — easy to test, easy to replay.
+  </Step>
+  <Step title="Run the stack">
+    Use `ph vetra` or `ph switchboard` to start a local Reactor + Switchboard server. Open Connect Studio to interact with your documents visually.
+  </Step>
+  <Step title="Build processors and editors">
+    Generate analytics processors, relational DB processors, and custom React editors to extend your document model with business logic and custom UI.
+  </Step>
+  <Step title="Publish your package">
+    Bundle your document models, editors, and processors into an npm package and publish it to the Powerhouse registry for others to install with `ph install`.
+  </Step>
+</Steps>
+
+## Key design principles
+
+- **Event-sourced by default** — every document is a log of immutable operations. State is always derived from history, enabling undo/redo, audit trails, and conflict-free sync.
+- **Schema-first code generation** — define your data model once in GraphQL SDL; `ph generate` handles all the boilerplate.
+- **Offline-first sync** — the Reactor's `ISyncManager` exchanges operation batches between nodes, supporting offline work with eventual consistency.
+- **Extensible plugin system** — add document models, processors, subgraphs, and editors as npm packages installed with `ph install`.
+
+<Note>
+  The full developer academy (tutorials, architecture deep-dives, and walkthroughs) is available at [academy.vetra.io](https://academy.vetra.io).
+</Note>

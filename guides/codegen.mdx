@@ -1,0 +1,252 @@
+---
+title: "Generate types, editors, and processors with ph generate"
+description: "Generate TypeScript types, GraphQL schemas, React editors, and processors from your document model definition using the ph-cli generate command."
+---
+
+The `ph generate` command reads a document model specification and produces all the scaffolding you need to build against it: TypeScript types, action creators, reducer stubs, React editor templates, analytics and relational-DB processor skeletons, and GraphQL subgraph boilerplate. Running one command eliminates the repetitive plumbing that would otherwise consume hours of setup for each new document model.
+
+<Info>
+  When using **Vetra Studio** (`ph vetra --interactive`), code generation runs automatically whenever you save a specification. The `ph generate` command is the manual equivalent for Connect-based workflows or CI pipelines.
+</Info>
+
+## What codegen produces
+
+<CardGroup cols={2}>
+  <Card title="TypeScript types" icon="code">
+    `gen/types.ts` — interfaces for your state shape (`TodoListState`, `TodoItem`) and every operation input (`AddTodoItemInput`)
+  </Card>
+  <Card title="Action creators" icon="bolt">
+    `gen/creators.ts` — typed functions like `addTodoItem({ text })` that produce correctly structured action objects
+  </Card>
+  <Card title="Reducer stubs" icon="puzzle">
+    `src/reducers/<module>.ts` — skeleton handler objects ready for you to implement
+  </Card>
+  <Card title="Test skeletons" icon="flask-conical">
+    `src/tests/<module>.test.ts` — Vitest test files pre-wired to your action creators
+  </Card>
+  <Card title="React editor" icon="layout">
+    `editors/<name>/editor.tsx` — a minimal React component scaffold wired to your document model's actions and hooks
+  </Card>
+  <Card title="Processor" icon="cpu">
+    `processors/<name>/index.ts` — an analytics or relational-DB processor skeleton that subscribes to document operations
+  </Card>
+  <Card title="GraphQL subgraph" icon="share-2">
+    `subgraphs/<name>/` — schema, resolvers, and registry entry for extending the Switchboard API
+  </Card>
+  <Card title="Drive-app (app)" icon="monitor">
+    `editors/<name>/` — a custom drive explorer with `DriveExplorer`, `EditorContainer`, hooks, and components
+  </Card>
+</CardGroup>
+
+## The generate command
+
+The core invocation passes your specification file:
+
+```bash
+ph generate <document-model-file>
+```
+
+You can also use the `--file` flag:
+
+```bash
+ph generate --file path/to/TodoList.phd
+```
+
+## All flags and options
+
+### Specify the input file
+
+| Option | Description |
+|---|---|
+| `[document model file path]` | Positional path to the `.phd` or `.phdm.zip` specification file |
+| `--file <str>` | Explicit flag alternative to the positional argument |
+
+### Generate an editor
+
+```bash
+ph generate --editor TodoList --document-type powerhouse/todo-list
+```
+
+| Option | Description |
+|---|---|
+| `--editor <str>` | Name of the React editor to generate |
+| `--editor-id <str>` | Custom editor ID (defaults to kebab-cased editor name) |
+| `--editor-dir-name <str>` | Override the output directory name |
+| `--document-type <str>` | Document type this editor handles |
+
+### Generate a processor
+
+```bash
+ph generate --processor MyProcessor --processor-type analytics
+```
+
+```bash
+ph generate --processor TodoIndexer --processor-type relationalDb
+```
+
+| Option | Description |
+|---|---|
+| `--processor <str>` | Name of the processor to generate |
+| `--processor-type <value>` | `analytics` (default) or `relationalDb` |
+| `--processor-apps <value>` | Target host application; defaults to `switchboard` |
+
+### Generate a subgraph
+
+```bash
+ph generate --subgraph search-todos
+```
+
+| Option | Description |
+|---|---|
+| `--subgraph <str>` | Name of the GraphQL subgraph to generate |
+
+### Generate a drive-app
+
+```bash
+ph generate --app todo-list-drive-explorer
+```
+
+| Option | Description |
+|---|---|
+| `--app <str>` | Name of the drive-app (custom drive explorer) |
+| `--app-id <str>` | Custom app ID |
+| `--app-dir-name <str>` | Override the output directory name |
+| `--allowed-document-types <str>` | Comma-separated document types the app handles |
+| `--disable-drag-and-drop` | Disable drag-and-drop in the generated app |
+
+### Versioning flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--use-versioning` | `true` | Generate a versioned folder structure (`v1/`, `v2/`, `upgrades/`) |
+| `--migrate-legacy` | `false` | Migrate existing non-versioned code to the versioned structure. Implies `--use-versioning` |
+| `--migration-file <str>` | — | Path to a migration file (for relational processors) |
+
+### Output and behavior flags
+
+| Flag | Description |
+|---|---|
+| `--watch`, `-w` | Watch the specification file and regenerate on change |
+| `--force`, `-f` | Overwrite existing reducer implementations |
+| `--skip-format`, `-sf` | Skip Prettier formatting on generated output |
+| `--schema-file <str>` | Custom path for the output schema file (default: `./schema.ts`) |
+| `--logs` | Show additional logging |
+| `--debug` | Print resolved arguments before running |
+
+## The output directory structure
+
+Running `ph generate TodoList.phd` produces the following layout under your project root:
+
+```
+document-models/
+└── todo-list/
+    ├── todo-list.json        ← parsed spec (document type, metadata)
+    ├── schema.graphql        ← SDL reference — do not edit
+    └── gen/                  ← AUTO-GENERATED — do not edit
+        ├── types.ts          ← TypeScript interfaces
+        ├── creators.ts       ← action creator functions
+        ├── reducer.ts        ← reducer interface
+        ├── utils.ts          ← createDocument(), createState()
+        └── todos/
+            └── operations.ts ← TodoListTodosOperations type
+    └── src/                  ← YOUR CODE
+        ├── reducers/
+        │   └── todos.ts      ← implement operation handlers here
+        └── tests/
+            └── todos.test.ts ← Vitest test skeleton
+```
+
+Generating an editor adds:
+
+```
+editors/
+└── todo-list-editor/
+    ├── editor.tsx            ← React editor entry point
+    ├── module.ts             ← registers the editor
+    └── components/           ← placeholder components
+```
+
+Generating a processor adds:
+
+```
+processors/
+└── my-processor/
+    └── index.ts              ← IProcessor implementation skeleton
+processors/
+└── index.ts                  ← processorFactory (created once)
+```
+
+## Generation examples
+
+<CodeGroup>
+
+```bash generate types only (from spec file)
+ph generate TodoList.phd
+```
+
+```bash generate + watch for changes
+ph generate TodoList.phd --watch
+```
+
+```bash generate a React editor
+ph generate --editor TodoList --document-type powerhouse/todo-list
+```
+
+```bash generate an analytics processor
+ph generate --processor MyAnalyticsProcessor --processor-type analytics
+```
+
+```bash generate an analytics processor
+ph generate --processor MyAnalyticsProcessor --processor-type analytics
+```
+
+```bash generate a relational DB processor
+ph generate --processor TodoIndexer --processor-type relationalDb
+```
+
+```bash generate a GraphQL subgraph
+ph generate --subgraph search-todos
+```
+
+```bash generate a drive-app
+ph generate --app todo-list-drive-explorer \
+  --allowed-document-types powerhouse/todo-list
+```
+
+```bash generate with versioning enabled
+ph generate TodoList.phd --use-versioning
+```
+
+```bash migrate existing code to versioned structure
+ph generate TodoList.phd --migrate-legacy
+```
+
+</CodeGroup>
+
+## Watch mode
+
+Pass `--watch` (or `-w`) to automatically regenerate whenever the specification file changes on disk. This is useful during active schema iteration:
+
+```bash
+ph generate TodoList.phd --watch
+```
+
+Vetra Studio achieves the same effect automatically when you run `ph vetra --interactive`. Use `--watch` only when working with Connect-exported `.phd` files outside of Vetra.
+
+<Tip>
+  Combine `ph generate --watch` in one terminal with `pnpm vitest` in another. Every time you update the schema and regenerate, Vitest re-runs your tests automatically against the new types.
+</Tip>
+
+## Protecting your implementations
+
+By default, `ph generate` never overwrites reducer implementations in `src/reducers/` to protect your work. If you add new operations to your schema and regenerate, the new stub files are created for the new modules only.
+
+Use `--force` to overwrite all stubs — for example, when you want a clean slate after a major schema change:
+
+```bash
+ph generate TodoList.phd --force
+```
+
+<Warning>
+  `--force` permanently overwrites every reducer stub in `src/reducers/`. Commit your work first.
+</Warning>

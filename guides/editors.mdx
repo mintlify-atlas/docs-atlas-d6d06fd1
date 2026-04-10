@@ -1,0 +1,274 @@
+---
+title: "Build document editors in Connect"
+description: "Generate and implement custom React editor components for your document model. Editors run inside Connect Studio and let users view and modify documents."
+---
+
+An editor is a React component that renders the current state of a Powerhouse document and lets users interact with it. Every document model you build can have a corresponding editor that runs inside Connect Studio or Vetra Studio, giving contributors a tailored UI for creating, reading, and modifying documents in real time. Editors receive the document state and a `dispatch` function as inputs, and they write changes back to the document by dispatching typed actions from the document model's reducer.
+
+## What an editor is
+
+At its core, an editor is a React component that satisfies the `EditorProps` interface exported from `document-model`. The interface passes you the live document object and a dispatch function that applies operations to it. Connect Studio takes care of mounting, routing, and live-reload; your only job is to render the right UI and call `dispatch` when users make changes.
+
+```typescript
+import { EditorProps } from 'document-model';
+import { TodoListDocument } from '../../document-models/todo-list/index.js';
+
+export type IProps = EditorProps<TodoListDocument>;
+
+export default function Editor(props: IProps) {
+  const { document, dispatch } = props;
+  const state = document.state.global;
+
+  return (
+    <div>
+      <h1>{state.name}</h1>
+      {/* render your UI here */}
+    </div>
+  );
+}
+```
+
+Key props available on every editor:
+
+| Prop | Type | Description |
+|------|------|-------------|
+| `document` | `TDocument` | The full document object, including `state.global` |
+| `dispatch` | `(action, onErrors?) => void` | Dispatch a document action to update state |
+| `isAllowedToCreateDocuments` | `boolean` | Whether the current user can create new documents |
+| `context` | `EditorContext` | Drive/document context (driveId, documentId, etc.) |
+
+## Generating an editor
+
+<Steps>
+  <Step title="Start Vetra Studio (recommended)">
+    Run Vetra Studio with watch mode so code generation is automatic:
+
+    ```bash
+    ph vetra --watch
+    ```
+
+    Inside Vetra Studio, click **"Add new specification"** in the **Editors** section of your drive, select your document model, and name the editor. Vetra generates `editors/<editor-name>/editor.tsx` for you instantly — no manual command needed.
+  </Step>
+  <Step title="Alternatively, use ph generate">
+    If you prefer manual control or are working without Vetra, run:
+
+    ```bash
+    ph generate --editor todo-list-editor --document-type powerhouse/todo-list
+    ```
+
+    Options accepted by `ph generate` for editors:
+
+    | Option | Description |
+    |--------|-------------|
+    | `--editor <name>` | Name of the editor to generate |
+    | `--editor-id <id>` | Custom editor ID (defaults to name) |
+    | `--editor-dir-name <name>` | Override the output directory name |
+    | `--document-type <type>` | Document type the editor handles |
+    | `--watch, -w` | Re-generate on file changes |
+    | `--force, -f` | Overwrite existing operation reducers |
+  </Step>
+  <Step title="Open the generated file">
+    The generator creates `editors/todo-list-editor/editor.tsx`. Open it in your editor — it contains a starter component wired to your document model's types.
+  </Step>
+</Steps>
+
+## Generated editor structure
+
+After generation, your `editors/` directory will look like this:
+
+```
+editors/
+└── todo-list-editor/
+    └── editor.tsx     # Main editor component — customize this
+```
+
+The generated `editor.tsx` exports a default function component pre-typed to your document model. It imports the document type and wires up `EditorProps` so TypeScript gives you autocomplete for every field in your document state.
+
+A typical generated scaffold looks like:
+
+```typescript
+// editors/todo-list-editor/editor.tsx
+import { EditorProps } from 'document-model';
+import { TodoListDocument } from '../../document-models/todo-list/index.js';
+
+export type IProps = EditorProps<TodoListDocument>;
+
+export default function Editor(props: IProps) {
+  const { document, dispatch } = props;
+
+  return (
+    <div>
+      {/* Your UI goes here */}
+    </div>
+  );
+}
+```
+
+## Connecting editor actions to document operations
+
+There are two patterns for accessing document state inside an editor: **hooks** (recommended) and **props**.
+
+### Using hooks (recommended)
+
+Powerhouse generates a typed React hook for each document model. Any component in your editor can call it directly without prop drilling:
+
+```typescript
+import {
+  useSelectedTodoListDocument,
+  addTodoItem,
+} from 'todo-tutorial/document-models/todo-list';
+
+export function AddTodo() {
+  const [todoList, dispatch] = useSelectedTodoListDocument();
+
+  if (!todoList) return null;
+
+  const handleAdd = (text: string) => {
+    dispatch(addTodoItem({ text }));
+  };
+
+  return (
+    <button onClick={() => handleAdd('New task')}>Add Todo</button>
+  );
+}
+```
+
+### Using props
+
+Pass `document` and `dispatch` down from the root editor component when you need strict control over which child components can access state — useful for testing or building reusable components that work outside the Powerhouse context:
+
+```typescript
+import { EditorProps } from 'document-model';
+import { TodoListDocument } from '../../document-models/todo-list/index.js';
+import { addTodoItem } from '../../document-models/todo-list/index.js';
+
+export type IProps = EditorProps<TodoListDocument>;
+
+export default function Editor({ document, dispatch }: IProps) {
+  const state = document.state.global;
+
+  const handleAdd = (text: string) => {
+    dispatch(addTodoItem({ text }));
+  };
+
+  return (
+    <div>
+      <h1>{state.name}</h1>
+      <button onClick={() => handleAdd('New task')}>Add</button>
+    </div>
+  );
+}
+```
+
+### Handling dispatch errors
+
+Pass an `onErrors` callback as the second argument to `dispatch` to surface reducer errors in your UI:
+
+```typescript
+dispatch(addTodoItem({ text }), (errors) => {
+  console.error('Failed to add todo:', errors);
+  alert(`Error: ${errors[0]?.message}`);
+});
+```
+
+## Additional hooks for editors
+
+Beyond the document-specific hook, Powerhouse exposes several utility hooks from `@powerhousedao/reactor-browser`:
+
+| Hook | Description |
+|------|-------------|
+| `useSelectedDocument` | Returns the currently selected document |
+| `useSelectedDocumentId` | Returns the ID of the selected document |
+| `useDocumentById(id)` | Returns any document by its ID |
+| `useSelectedDrive` | Returns the currently selected drive |
+| `useRevisionHistoryVisible` | Check and toggle the revision history panel |
+| `usePHModal` | Open and close modals from your editor |
+
+```typescript
+import { useDocumentById } from '@powerhousedao/reactor-browser';
+
+export function RelatedDocument({ documentId }: { documentId: string }) {
+  const relatedDoc = useDocumentById(documentId);
+  if (!relatedDoc) return <span>Loading...</span>;
+
+  return <h3>Related: {relatedDoc.name}</h3>;
+}
+```
+
+## CSS customization
+
+Connect Studio supports three styling approaches:
+
+<CodeGroup>
+```tsx Tailwind CSS
+// Tailwind utility classes work out of the box
+export default function Editor({ document }: IProps) {
+  return (
+    <div className="container mx-auto p-4 max-w-md">
+      <h1 className="text-2xl font-bold mb-4">
+        {document.state.global.name}
+      </h1>
+    </div>
+  );
+}
+```
+
+```tsx Custom CSS file
+// editor.css
+// .editor-container { padding: 1rem; }
+
+import './editor.css';
+
+export default function Editor({ document }: IProps) {
+  return (
+    <div className="editor-container">
+      <h1>{document.state.global.name}</h1>
+    </div>
+  );
+}
+```
+
+```tsx Inline styles
+export default function Editor({ document }: IProps) {
+  return (
+    <div style={{ padding: '1rem', maxWidth: '600px' }}>
+      <h1 style={{ fontSize: '1.8rem', color: 'navy' }}>
+        {document.state.global.name}
+      </h1>
+    </div>
+  );
+}
+```
+</CodeGroup>
+
+<Warning>
+Do not import CSS files directly inside `.tsx` files in production packages — they will be ignored by the static build. Move all `@import` statements into your package's top-level `styles.css` file and use file-path imports (`@import "./editor.css"`) rather than URL imports.
+</Warning>
+
+When your editor runs inside Connect, it is wrapped in `#document-editor-container` and `#document-editor-context` elements that you can target for advanced layout overrides.
+
+## Loading the editor in Connect
+
+Once your editor is written, load it in the development environment using `ph vetra`:
+
+```bash
+# Start Switchboard + Connect Studio together
+ph vetra --watch
+
+# Options
+ph vetra --watch --switchboard-port 4001 --connect-port 3001
+ph vetra --watch --remote-drive https://example.com/drive
+ph vetra --disable-connect   # Start Switchboard only
+```
+
+<Tip>
+The `--watch` flag enables dynamic loading: changes to your editor files are picked up without a full restart, and any document model or editor in the local package is reflected live in Connect Studio.
+</Tip>
+
+To load additional published packages alongside your local editor, pass `--packages`:
+
+```bash
+ph vetra --watch --packages "@your-org/other-package"
+```
+
+When you are ready to share your editor publicly, publish the package and install it in any Connect deployment with `ph install`.

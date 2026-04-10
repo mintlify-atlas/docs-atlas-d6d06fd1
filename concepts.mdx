@@ -1,0 +1,155 @@
+---
+title: "Core concepts: documents, operations, and the Reactor"
+description: "Understand how Powerhouse models documents as immutable operation logs, how the Reactor processes and stores them, and how real-time sync works across nodes."
+---
+
+Powerhouse is built on a small number of composable primitives. Everything in the framework — editors, processors, sync, and analytics — is an expression of these core ideas. Understanding them will help you reason about what happens at each layer of the stack and how the pieces fit together.
+
+## Documents
+
+A **PHDocument** is the central unit in Powerhouse. Rather than storing a snapshot of the current state, every document carries an immutable log of all the operations that produced that state. The current state is always derived from the history, which means you can replay, audit, and sync documents deterministically.
+
+Every document has two parts:
+
+- **Header** — identity and routing metadata: a unique `id`, a `type` identifier (which links the document to its model), a human-readable `slug`, and a `branch` name.
+- **State** — the current derived value of the document, rebuilt by replaying its operation history through the document model's reducer.
+
+You never mutate state directly. You dispatch **actions**, which the reducer applies to produce new state and record new operations.
+
+## Operations and actions
+
+<CardGroup cols={2}>
+  <Card title="Action" icon="bolt">
+    A plain JSON object with a `type` string and an `input` payload. Actions are the commands you send to a document — for example, `ADD_TODO_ITEM` or `UPDATE_BUDGET_LINE`. They are the intent; they describe *what* should change.
+  </Card>
+  <Card title="Operation" icon="clock">
+    An immutable record of a state change that has already been applied. Operations are stored sequentially per document and include an `index`, `hash`, `timestampUtcMs`, optional `resultingState`, and the original `action`. They are the history; they describe *what did* change.
+  </Card>
+</CardGroup>
+
+When you call `reactor.execute(docId, branch, actions)`, the Reactor applies each action through the document model's reducer, converts the result into one or more operations, and appends those operations to the document's log. State is never stored independently — it is always computed from the operation history.
+
+<Note>
+  Operations are append-only and indexed sequentially. You can replay the full operation log at any time to reconstruct any past state of a document.
+</Note>
+
+### Reducers
+
+A reducer is a pure function `(state, action) => state`. Every document model ships with a reducer that maps each action type to a state transformation. Because reducers are pure and deterministic, the same sequence of operations always produces the same state — regardless of which node applied them or when.
+
+## Scopes and branches
+
+Operations are partitioned along two dimensions:
+
+- **Scope** — logical namespace for an operation history (for example, `"global"`, `"local"`, or `"document"`). Different scopes on the same document maintain independent operation histories, which allows local draft changes to coexist with the globally-synced history.
+- **Branch** — supports draft/published workflows. A document can have multiple branches; each branch carries its own isolated operation history. Only operations on the same scope and branch are ordered relative to each other.
+
+Scope and branch are stored in the **OperationContext** alongside each operation, not on the operation record itself.
+
+## The Reactor
+
+The Reactor is the runtime that manages document storage, job execution, read models, and synchronization. It is an event-sourced storage engine, not a database — it persists operations and derives all other state from them.
+
+### Job lifecycle
+
+Every write to a document goes through a **job queue**. A job is a unit of work: either a mutation (applying actions) or a load (ingesting operations from sync). Jobs move through the following states:
+
+<Steps>
+  <Step title="PENDING">
+    The job is enqueued and waiting for a worker to pick it up.
+  </Step>
+  <Step title="RUNNING">
+    A job executor has pulled the job and is loading the current document state from the write cache or operation store.
+  </Step>
+  <Step title="WRITE_READY">
+    The executor has applied the actions, produced operations, written them to the operation store atomically, and emitted a `JOB_WRITE_READY` event on the internal event bus. At this point the write is durable and the job will not be lost even if the process restarts.
+  </Step>
+  <Step title="READ_READY">
+    All read models — including document snapshots and search indexes — have been updated to reflect the new operations. The document is now queryable at the new state. A `JOB_READ_READY` event is emitted once all pre-ready read models complete.
+  </Step>
+</Steps>
+
+Jobs can also transition to **FAILED** if an error occurs during any phase. Queue execution is serialized per document, even across scopes and branches, to preserve operation ordering.
+
+### Read path
+
+To query a document after writing to it, pass a **ConsistencyToken** (returned from the mutation) to `reactor.get()` or `reactor.find()`. The `IDocumentView` will block until the token's coordinates have been indexed, guaranteeing read-after-write consistency.
+
+## Sync
+
+Powerhouse supports offline-first operation. Nodes exchange batches of operations rather than state snapshots, so two nodes that diverged while offline can reconcile deterministically by replaying each other's operations.
+
+Synchronization is managed by the **SyncManager** (`ISyncManager`), which listens to `JOB_WRITE_READY` events and routes operations through named channels.
+
+<CardGroup cols={2}>
+  <Card title="Outbox" icon="arrow-up">
+    When new operations are written and marked `WRITE_READY`, the SyncManager filters them against remote subscriptions and adds matching operations to the **outbox** channel. Outbox operations are pushed or made available for pull by remote nodes.
+  </Card>
+  <Card title="Inbox" icon="arrow-down">
+    Operations arriving from remote nodes land in the **inbox** channel. The SyncManager converts them into load jobs and submits them to the Reactor's queue. The same job lifecycle applies — inbox operations become durable operations in the local store before any read model is updated.
+  </Card>
+</CardGroup>
+
+Cursors track sync progress per remote endpoint. If a remote falls behind or reconnects after downtime, the SyncManager replays operations from the last confirmed cursor position.
+
+<Tip>
+  Because sync operates on operations (not state), conflict resolution is handled by operation ordering and timestamps. Two nodes applying the same operations in the same order always converge to the same state.
+</Tip>
+
+## Glossary
+
+<CardGroup cols={2}>
+  <Card title="PHDocument" icon="file">
+    An event-sourced document with a header (id, type, slug, branch) and derived state. Modified exclusively through actions.
+  </Card>
+  <Card title="Action" icon="bolt">
+    A JSON object with a `type` and `input`. Describes the intent of a state change. Passed to a reducer to produce an operation.
+  </Card>
+  <Card title="Operation" icon="clock">
+    An immutable record of an applied state change. Contains `index`, `hash`, `timestampUtcMs`, `action`, and optional `resultingState`.
+  </Card>
+  <Card title="Reducer" icon="function">
+    A pure function `(state, action) => state`. Defines how each action transforms document state. Always deterministic.
+  </Card>
+  <Card title="Scope" icon="layers">
+    A namespace that partitions operation histories on a single document (e.g. `"global"`, `"local"`). Enables independent local and remote histories.
+  </Card>
+  <Card title="Branch" icon="git-branch">
+    Isolates operation histories for draft/published workflows. Each branch maintains its own ordered operation log.
+  </Card>
+  <Card title="Reactor" icon="server">
+    The runtime engine that processes jobs, persists operations, maintains read models, and coordinates sync. The main entry point is `IReactor`.
+  </Card>
+  <Card title="Job" icon="list-checks">
+    A unit of work in the Reactor queue. Transitions through PENDING → RUNNING → WRITE_READY → READ_READY (or FAILED).
+  </Card>
+  <Card title="ConsistencyToken" icon="shield-check">
+    A token returned from a mutation that captures operation coordinates. Pass it to reads to guarantee read-after-write consistency.
+  </Card>
+  <Card title="SyncManager" icon="arrows-rotate">
+    Orchestrates remote synchronization via inbox/outbox channels. Tracks cursor position per remote and re-queues missed operations on reconnect.
+  </Card>
+  <Card title="DocumentView" icon="eye">
+    A read model that maintains the latest snapshot of each document. Used by `reactor.get()` and `reactor.find()` to serve queries.
+  </Card>
+  <Card title="Switchboard" icon="plug">
+    The GraphQL API server (also called Reactor API) that wraps the Reactor and exposes document operations over HTTP.
+  </Card>
+</CardGroup>
+
+## Further reading
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run a local Switchboard and Connect Studio in under 10 minutes
+  </Card>
+  <Card title="Build a document model" icon="file-code" href="/guides/document-model-overview">
+    Define a schema, implement reducers, and generate code
+  </Card>
+  <Card title="Reactor package reference" icon="bolt" href="/reference/reactor">
+    Interfaces, event types, and data flow for the Reactor
+  </Card>
+  <Card title="Working with sync" icon="arrows-rotate" href="/guides/switchboard">
+    Configure Switchboard and connect remote drives
+  </Card>
+</CardGroup>

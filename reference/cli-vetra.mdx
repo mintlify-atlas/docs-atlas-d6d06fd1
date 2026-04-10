@@ -1,0 +1,192 @@
+---
+title: "ph-cli vetra: integrated Powerhouse dev environment"
+description: "Start a Vetra Switchboard and Connect Studio together for local development. Supports remote drives, live reload, and package loading."
+---
+
+`ph vetra` is the fastest way to get a complete local Powerhouse development environment running. It starts a Vetra Switchboard — which handles document storage and processing — and optionally launches Connect Studio pointing at that Switchboard, giving you a browser-based UI without any manual wiring. You can connect to an existing remote drive instead of creating a local one, load extra packages, and enable live reload for document models and editors as you iterate.
+
+## Usage
+
+```bash
+ph vetra [options]
+```
+
+## Options
+
+<ParamField path="--switchboard-port" type="number">
+  Port to use for the Vetra Switchboard. Defaults to the Switchboard's built-in default if not set.
+</ParamField>
+
+<ParamField path="--connect-port" type="number" default="3001">
+  Port to use for the Vetra Connect Studio.
+</ParamField>
+
+<ParamField path="--remote-drive" type="string">
+  URL of a remote drive to connect to. When set, the Switchboard skips creating a local "Vetra" drive and connects to the specified URL instead.
+</ParamField>
+
+<ParamField path="--base" type="string">
+  Base path for the app. Environment variable: `PH_CONNECT_BASE_PATH`.
+</ParamField>
+
+<ParamField path="--log-level" type="string" default="info">
+  Log level for the application. Environment variable: `PH_CONNECT_LOG_LEVEL`.
+</ParamField>
+
+<ParamField path="--packages" type="string">
+  Comma-separated list of package names to load. Environment variable: `PH_PACKAGES`.
+</ParamField>
+
+<ParamField path="--local-package" type="string">
+  Path to a local package to load during development. Environment variable: `PH_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--default-drives-url" type="string">
+  The default drives URL to use in Connect. Environment variable: `PH_CONNECT_DEFAULT_DRIVES_URL`.
+</ParamField>
+
+<ParamField path="--drive-preserve-strategy" type="string" default="preserve-by-url-and-detach">
+  The preservation strategy to use on default drives. Environment variable: `PH_CONNECT_DRIVES_PRESERVE_STRATEGY`.
+</ParamField>
+
+<ParamField path="--watch-timeout" type="number" default="300">
+  Number of milliseconds to wait before a file is considered changed. Environment variable: `PH_WATCH_TIMEOUT`.
+</ParamField>
+
+<ParamField path="--https-key-file" type="string">
+  Path to the SSL key file when running with HTTPS.
+</ParamField>
+
+<ParamField path="--https-cert-file" type="string">
+  Path to the SSL certificate file when running with HTTPS.
+</ParamField>
+
+<ParamField path="--remote-drives" type="string">
+  Comma-separated list of remote drive URLs to use.
+</ParamField>
+
+## Flags
+
+<ParamField path="--watch, -w" type="boolean" default="false">
+  Enable dynamic loading for document models and editors in Connect Studio and Switchboard. Changes to source files are picked up without restarting.
+</ParamField>
+
+<ParamField path="--logs" type="boolean" default="false">
+  Show additional log output.
+</ParamField>
+
+<ParamField path="--disable-connect" type="boolean" default="false">
+  Skip Connect Studio initialization and only start the Switchboard and reactor.
+</ParamField>
+
+<ParamField path="--interactive" type="boolean" default="false">
+  Enable interactive mode for code generation. Requires user confirmation before generating code.
+</ParamField>
+
+<ParamField path="--ignore-local" type="boolean">
+  Do not load local packages from the current project. Environment variable: `PH_DISABLE_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--force" type="boolean">
+  Force dependency pre-optimization regardless of whether dependencies have changed.
+</ParamField>
+
+<ParamField path="--debug" type="boolean">
+  Log all arguments passed to this command before running.
+</ParamField>
+
+<ParamField path="--host" type="boolean">
+  Expose the server to the network (bind to `0.0.0.0`).
+</ParamField>
+
+<ParamField path="--open" type="boolean">
+  Open a browser tab automatically on startup.
+</ParamField>
+
+<ParamField path="--cors" type="boolean">
+  Enable CORS on the Connect Studio dev server.
+</ParamField>
+
+<ParamField path="--strictPort" type="boolean">
+  Exit immediately if the specified port is already in use.
+</ParamField>
+
+<ParamField path="--print-urls" type="boolean" default="true">
+  Print the server URLs to stdout on startup.
+</ParamField>
+
+<ParamField path="--bind-cli-shortcuts" type="boolean" default="true">
+  Bind CLI keyboard shortcuts (for example `r` to reload).
+</ParamField>
+
+<ParamField path="--https" type="boolean">
+  Serve Connect Studio over HTTPS. Requires `--https-key-file` and `--https-cert-file`.
+</ParamField>
+
+<ParamField path="--dev" type="boolean">
+  Enable development mode to load local packages.
+</ParamField>
+
+<ParamField path="--help, -h" type="boolean">
+  Print usage information and exit.
+</ParamField>
+
+## Examples
+
+### Basic start
+
+Start a Vetra Switchboard on its default port and Connect Studio on port 3001:
+
+```bash
+ph vetra
+```
+
+### Custom ports
+
+```bash
+ph vetra --switchboard-port 4001 --connect-port 3002
+```
+
+### Connect to a remote drive
+
+Skip creating a local drive and connect to an existing remote one instead:
+
+```bash
+ph vetra --remote-drive https://switchboard.example.com/drives/my-drive
+```
+
+### Enable watch mode
+
+Regenerate document model and editor code automatically as source files change:
+
+```bash
+ph vetra --watch
+```
+
+### Load extra packages
+
+Load a published package alongside your local project code:
+
+```bash
+ph vetra --packages @powerhousedao/analytics-engine
+```
+
+### Switchboard only (no Connect Studio)
+
+Useful when you want to run Connect separately or connect an existing instance:
+
+```bash
+ph vetra --disable-connect
+```
+
+### HTTPS with custom certificates
+
+```bash
+ph vetra --https --https-key-file ./certs/server.key --https-cert-file ./certs/server.crt
+```
+
+### Open browser automatically and expose to network
+
+```bash
+ph vetra --open --host
+```

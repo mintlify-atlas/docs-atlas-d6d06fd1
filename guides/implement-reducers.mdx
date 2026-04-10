@@ -1,0 +1,255 @@
+---
+title: "Implement reducers for your document model operations"
+description: "Fill in generated reducer stubs to define how each operation transforms document state. Reducers are pure functions you test independently."
+---
+
+After `ph generate` produces your document model scaffolding, the next step is implementing the reducer functions. Reducers are the only place where document state changes — every operation dispatched to a document passes through a reducer, which takes the current state and the operation's input and returns the next state. Because reducers are pure functions with no side effects, you can test every operation in isolation with a simple `(state, action) => newState` call.
+
+## What a reducer is
+
+A reducer follows a single contract:
+
+```
+(currentState, action) => newState
+```
+
+- **`currentState`** — the document's state before the operation. Treat it as immutable.
+- **`action`** — an object with a `type` string (e.g. `"ADD_TODO_ITEM"`) and an `input` object typed against the corresponding GraphQL input type.
+- **`newState`** — the state after applying the operation. Either a new object (if something changed) or `currentState` unchanged.
+
+Two principles are non-negotiable:
+
+1. **Purity** — given the same `currentState` and `action`, a reducer must always return the same `newState`. No API calls, no randomness, no global mutations.
+2. **Immutability** — never mutate `currentState`. Powerhouse uses [Immer](https://immerjs.github.io/immer/) under the hood, so you can write code that looks like a direct mutation and Immer produces an immutable copy for you.
+
+## The generated stub structure
+
+`ph generate` creates a file like `document-models/todo-list/src/reducers/todos.ts`. The stub uses a typed object that maps each operation to a handler function:
+
+```typescript
+import type { TodoListTodosOperations } from "../../gen/todos/operations.js";
+
+export const todoListTodosOperations: TodoListTodosOperations = {
+  addTodoItemOperation(state, action) {
+    // TODO: implement ADD_TODO_ITEM
+  },
+  updateTodoItemOperation(state, action) {
+    // TODO: implement UPDATE_TODO_ITEM
+  },
+  deleteTodoItemOperation(state, action) {
+    // TODO: implement DELETE_TODO_ITEM
+  },
+};
+```
+
+The `TodoListTodosOperations` type is generated from your schema. TypeScript enforces that you implement every declared operation and that `action.input` matches the corresponding `input` type.
+
+<Note>
+  The handler name convention is `camelCase(operationName) + "Operation"`. So `ADD_TODO_ITEM` → `addTodoItemOperation`, `UPDATE_USER_PROFILE` → `updateUserProfileOperation`.
+</Note>
+
+## Implementing each operation handler
+
+Here is a complete implementation for the standard `TodoList` operations. Immer lets you write mutations that read naturally while producing immutable state:
+
+```typescript
+import { generateId } from "document-model/core";
+import type { TodoListTodosOperations } from "../../gen/todos/operations.js";
+
+export const todoListTodosOperations: TodoListTodosOperations = {
+  addTodoItemOperation(state, action) {
+    // generateId() creates a collision-free OID — never pass IDs from the UI
+    const id = generateId();
+    state.items.push({ id, text: action.input.text, checked: false });
+  },
+
+  updateTodoItemOperation(state, action) {
+    const item = state.items.find((item) => item.id === action.input.id);
+    // Return early without a state change if the item does not exist
+    if (!item) return;
+
+    // Use ?? so undefined fields are not written (partial update pattern)
+    item.text = action.input.text ?? item.text;
+    item.checked = action.input.checked ?? item.checked;
+  },
+
+  deleteTodoItemOperation(state, action) {
+    state.items = state.items.filter((item) => item.id !== action.input.id);
+  },
+};
+```
+
+### Common patterns explained
+
+<AccordionGroup>
+  <Accordion title="Adding an item with a generated ID">
+    Always generate the ID inside the reducer using `generateId()` from `document-model/core`. This guarantees that replaying the same operation log always produces the same IDs regardless of which client submitted the operation.
+
+    ```typescript
+    addTodoItemOperation(state, action) {
+      const id = generateId();
+      state.items.push({ id, text: action.input.text, checked: false });
+    }
+    ```
+  </Accordion>
+  <Accordion title="Partial updates with nullish coalescing">
+    When an operation input type has optional fields (no `!`), the caller may omit them. Use `??` to fall back to the current value:
+
+    ```typescript
+    updateTodoItemOperation(state, action) {
+      const item = state.items.find((i) => i.id === action.input.id);
+      if (!item) return;
+
+      item.text    = action.input.text    ?? item.text;
+      item.checked = action.input.checked ?? item.checked;
+    }
+    ```
+  </Accordion>
+  <Accordion title="Deleting by filtering">
+    Replace the array with a filtered copy. Immer wraps this in an immutable update automatically:
+
+    ```typescript
+    deleteTodoItemOperation(state, action) {
+      state.items = state.items.filter((i) => i.id !== action.input.id);
+    }
+    ```
+  </Accordion>
+  <Accordion title="Updating computed/derived state">
+    If your schema includes derived fields like `stats`, update them alongside the primary data in the same handler:
+
+    ```typescript
+    addTodoItemOperation(state, action) {
+      const id = generateId();
+      state.stats.total    += 1;
+      state.stats.unchecked += 1;
+      state.items.push({ id, text: action.input.text, checked: false });
+    }
+
+    updateTodoItemOperation(state, action) {
+      const item = state.items.find((i) => i.id === action.input.id);
+      if (!item) return;
+
+      if (action.input.checked !== undefined && action.input.checked !== item.checked) {
+        if (action.input.checked) {
+          state.stats.unchecked -= 1;
+          state.stats.checked   += 1;
+        } else {
+          state.stats.unchecked += 1;
+          state.stats.checked   -= 1;
+        }
+        item.checked = action.input.checked;
+      }
+
+      if (action.input.text !== undefined) {
+        item.text = action.input.text;
+      }
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Using Immer for immutable updates
+
+Powerhouse passes the `state` argument through Immer's `produce` function before calling your handler. This means:
+
+- You **can** write `state.items.push(...)` — Immer copies the array.
+- You **can** write `item.checked = true` — Immer copies the object.
+- You **must not** return a modified copy of `state` *and* mutate it — pick one style.
+
+When you want to replace a field entirely (like filtering an array), assign to `state.field` directly:
+
+```typescript
+// ✅ Immer handles this correctly
+state.items = state.items.filter((i) => i.id !== action.input.id);
+
+// ❌ Do not do both — mutate OR return, not both
+state.items.splice(idx, 1);
+return { ...state, items: state.items }; // wrong
+```
+
+## Testing reducers with Vitest
+
+Because reducers are pure functions, testing them is straightforward. The generated test skeleton lives at `document-models/todo-list/src/tests/todos.test.ts`:
+
+```typescript
+import { describe, it, expect } from "vitest";
+import { generateMock } from "@powerhousedao/codegen";
+import {
+  reducer,
+  utils,
+  isTodoListDocument,
+  addTodoItem,
+  AddTodoItemInputSchema,
+  updateTodoItem,
+  UpdateTodoItemInputSchema,
+  deleteTodoItem,
+  TodoItemSchema,
+} from "todo-tutorial/document-models/todo-list";
+
+describe("TodoList todos operations", () => {
+  it("records ADD_TODO_ITEM and updates state", () => {
+    const doc = utils.createDocument();
+    const input = generateMock(AddTodoItemInputSchema());
+
+    const updated = reducer(doc, addTodoItem(input));
+
+    expect(isTodoListDocument(updated)).toBe(true);
+    expect(updated.operations.global).toHaveLength(1);
+    expect(updated.operations.global[0].action.type).toBe("ADD_TODO_ITEM");
+    expect(updated.state.global.items).toHaveLength(1);
+    expect(updated.state.global.items[0].text).toBe(input.text);
+    expect(updated.state.global.items[0].checked).toBe(false);
+  });
+
+  it("UPDATE_TODO_ITEM changes text without touching checked", () => {
+    const mockItem = generateMock(TodoItemSchema());
+    const doc = utils.createDocument({ global: { items: [mockItem] } });
+
+    const updated = reducer(
+      doc,
+      updateTodoItem({ id: mockItem.id, text: "new text" }),
+    );
+
+    const item = updated.state.global.items.find((i) => i.id === mockItem.id);
+    expect(item?.text).toBe("new text");
+    expect(item?.checked).toBe(mockItem.checked); // unchanged
+  });
+
+  it("DELETE_TODO_ITEM removes the item", () => {
+    const mockItem = generateMock(TodoItemSchema());
+    const doc = utils.createDocument({ global: { items: [mockItem] } });
+
+    const updated = reducer(doc, deleteTodoItem({ id: mockItem.id }));
+
+    expect(updated.state.global.items).toHaveLength(0);
+  });
+});
+```
+
+Run tests with:
+
+```bash
+pnpm vitest run
+```
+
+Or in watch mode during development:
+
+```bash
+pnpm vitest
+```
+
+<Tip>
+  Use `generateMock(SchemaName())` from `@powerhousedao/codegen` to produce valid random inputs for your operation tests. The mock generator reads the Zod schemas produced by `ph generate`, so the mocks always satisfy your schema constraints.
+</Tip>
+
+## Overwriting stubs with --force
+
+If you update your schema and regenerate, `ph generate` will not overwrite existing reducer stubs by default to protect your work. Use `--force` to regenerate stubs (this will erase your reducer implementations):
+
+```bash
+ph generate TodoList.phd --force
+```
+
+<Warning>
+  `--force` overwrites all reducer implementations in `src/reducers/`. Back up or commit your work before using this flag.
+</Warning>

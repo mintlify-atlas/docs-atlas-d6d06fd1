@@ -1,0 +1,300 @@
+---
+title: "Document model versioning, upgrades, and migrations"
+description: "Upgrade existing document models to new versions while preserving backward compatibility. Use --use-versioning and migration files to evolve your schema."
+---
+
+Document models in Powerhouse are event-sourced: a document's current state is the result of replaying every operation ever applied to it in sequence. This makes the schema a permanent contract — you cannot simply add a required field or change a type, because older documents in the wild do not have that field and replaying their operations against the new schema would break them. Versioning solves this by letting multiple schema versions coexist and by providing explicit upgrade paths between them.
+
+## Why versioning matters
+
+Consider a `TodoList` document model currently deployed in production at version 1:
+
+```graphql
+type TodoState {
+  todos: [Todo!]!
+}
+```
+
+You want to add a `title` field in version 2:
+
+```graphql
+type TodoState {
+  title: String
+  todos: [Todo!]!
+}
+```
+
+Without versioning, every existing v1 document would silently fail when loaded because `title` is missing from their replay. With versioning:
+
+- V1 documents continue to work with the v1 reducer.
+- New documents are created at v2 and use the v2 reducer.
+- V1 documents can be **upgraded** to v2 on demand or automatically when the Reactor loads them.
+
+<Note>
+  Breaking changes to a document model schema — adding required fields, renaming types, changing operation inputs — always require a new version. Additive-only changes (adding optional fields) may not need a new version, but versioning is still the safer path in production.
+</Note>
+
+## Key components of the versioning system
+
+| Component | Purpose |
+|---|---|
+| **Version folders** (`v1/`, `v2/`) | Separate directories containing each version's generated types and reducer implementations |
+| **`DocumentModelModule.version`** | Each version's module declares its version number explicitly |
+| **`UpgradeManifest`** | Declares all supported versions and the upgrade path between each consecutive pair |
+| **`UpgradeReducer`** | A pure function that transforms a document from version _n_ to version _n+1_ |
+
+## Folder structure with versioning enabled
+
+Running `ph generate --use-versioning` produces a different layout from the standard non-versioned output:
+
+```
+document-models/
+└── todo/
+    ├── v1/                           # Version 1
+    │   ├── gen/                      # Auto-generated v1 types
+    │   │   ├── types.ts
+    │   │   ├── creators.ts
+    │   │   └── reducer.ts
+    │   ├── src/
+    │   │   └── reducers/
+    │   │       └── todo-operations.ts  # YOUR v1 reducer logic
+    │   └── module.ts                 # exports { version: 1, reducer, actions, utils }
+    │
+    ├── v2/                           # Version 2
+    │   ├── gen/
+    │   │   └── types.ts              # includes new 'title' field
+    │   ├── src/
+    │   │   └── reducers/
+    │   │       └── todo-operations.ts
+    │   └── module.ts                 # exports { version: 2, reducer, actions, utils }
+    │
+    ├── upgrades/                     # Migration logic
+    │   ├── versions.ts               # supported version numbers
+    │   ├── v2.ts                     # upgrade reducer: v1 → v2
+    │   └── upgrade-manifest.ts       # ties versions + upgrades together
+    │
+    └── document-models.ts            # re-exports all modules + manifests
+```
+
+Compare this with the standard (non-versioned) layout that uses a single `gen/` and `src/` at the document model root.
+
+## Enabling versioning with ph generate
+
+### New document model
+
+Pass `--use-versioning` when generating for the first time:
+
+```bash
+ph generate TodoList.phd --use-versioning
+```
+
+### Existing non-versioned code
+
+If you have an existing document model without versioning and want to adopt it, use `--migrate-legacy`. This restructures your existing code into the versioned layout and implies `--use-versioning`:
+
+```bash
+ph generate TodoList.phd --migrate-legacy
+```
+
+<Warning>
+  `--migrate-legacy` reorganizes your directory structure. Review the diff carefully before committing. Your existing reducer implementations are preserved but moved into `v1/src/reducers/`.
+</Warning>
+
+## Implementation guide
+
+<Steps>
+  <Step title="Declare supported versions">
+    Create `upgrades/versions.ts` to list every supported version number:
+
+    ```typescript
+    // upgrades/versions.ts
+    export const supportedVersions = [1, 2] as const;
+    export const latestVersion = supportedVersions[1]; // 2
+    ```
+  </Step>
+
+  <Step title="Export each version's module">
+    Each version directory exports a `DocumentModelModule` with an explicit `version` field:
+
+    ```typescript
+    // v1/module.ts
+    import type { DocumentModelModule } from "document-model";
+    import { createState, defaultBaseState } from "document-model";
+    import { actions, documentModel, reducer, utils } from "./gen/index.js";
+    import type { TodoPHState } from "./gen/types.js";
+
+    export const Todo: DocumentModelModule<TodoPHState> = {
+      version: 1,
+      reducer,
+      actions,
+      utils,
+      documentModel: createState(defaultBaseState(), documentModel),
+    };
+    ```
+
+    ```typescript
+    // v2/module.ts — same structure, different version number and generated types
+    export const Todo: DocumentModelModule<TodoPHState> = {
+      version: 2,
+      reducer,
+      actions,
+      utils,
+      documentModel: createState(defaultBaseState(), documentModel),
+    };
+    ```
+  </Step>
+
+  <Step title="Write the upgrade reducer">
+    An upgrade reducer is a pure function that accepts a v_n_ document and returns a v_(n+1)_ document. You must migrate both `state` and `initialState`:
+
+    ```typescript
+    // upgrades/v2.ts
+    import type { Action, PHDocument, UpgradeTransition } from "document-model";
+    import type { TodoPHState as StateV1 } from "../v1/gen/types.js";
+    import type { TodoPHState as StateV2 } from "../v2/gen/types.js";
+
+    function upgradeReducer(
+      document: PHDocument<StateV1>,
+    ): PHDocument<StateV2> {
+      return {
+        ...document,
+        state: {
+          ...document.state,
+          global: {
+            ...document.state.global,
+            title: "",  // initialize the new field with a sensible default
+          },
+        },
+        initialState: {
+          ...document.initialState,
+          global: {
+            ...document.initialState.global,
+            title: "",
+          },
+        },
+      };
+    }
+
+    export const v2: UpgradeTransition = {
+      toVersion: 2,
+      upgradeReducer,
+      description: "Add title field to global state",
+    };
+    ```
+
+    Key rules for upgrade reducers:
+    - Always migrate both `state.global` and `initialState.global`.
+    - Provide sensible defaults for every new required field.
+    - Never delete or lose existing data.
+    - Keep the function pure — no async operations or side effects.
+  </Step>
+
+  <Step title="Build the upgrade manifest">
+    The manifest ties all versions and upgrade paths together:
+
+    ```typescript
+    // upgrades/upgrade-manifest.ts
+    import type { UpgradeManifest } from "document-model";
+    import { latestVersion, supportedVersions } from "./versions.js";
+    import { v2 } from "./v2.js";
+
+    export const upgradeManifest: UpgradeManifest<typeof supportedVersions> = {
+      documentType: "my-org/todo",
+      latestVersion,
+      supportedVersions,
+      upgrades: {
+        v2,  // keys follow "v<toVersion>" convention
+      },
+    };
+    ```
+  </Step>
+
+  <Step title="Export all versions from your package entry point">
+    Your package's main entry file exports every version module alongside the upgrade manifest:
+
+    ```typescript
+    // document-models.ts
+    import type { DocumentModelModule, UpgradeManifest } from "document-model";
+    import { upgradeManifest as todoUpgradeManifest } from "./todo/upgrades/upgrade-manifest.js";
+    import { Todo as TodoV1 } from "./todo/v1/module.js";
+    import { Todo as TodoV2 } from "./todo/v2/module.js";
+
+    export const documentModels: DocumentModelModule<any>[] = [TodoV1, TodoV2];
+    export const upgradeManifests: UpgradeManifest<readonly number[]>[] = [
+      todoUpgradeManifest,
+    ];
+    ```
+
+    Connect and Switchboard automatically discover both arrays and wire up the upgrade pipeline.
+  </Step>
+</Steps>
+
+## How documents are upgraded at load time
+
+When the Reactor (or Connect's browser reactor) loads a document, it checks the stored version number against the `UpgradeManifest`. If the document's version is below `latestVersion`, the Reactor chains the upgrade reducers in order until it reaches the latest:
+
+```
+v1 document → upgradeReducer(v1→v2) → v2 document → upgradeReducer(v2→v3) → v3 document
+```
+
+The upgrade is transparent to the application. You read and write v2 state as normal; the system handles the migration behind the scenes.
+
+<Note>
+  Upgrades are non-destructive. The original operation log is preserved. The upgrade reducer only transforms the in-memory state representation.
+</Note>
+
+## Testing upgrade reducers
+
+Test each upgrade reducer in isolation by constructing a minimal v_n_ document and asserting the output:
+
+```typescript
+import { it, expect } from "vitest";
+import { upgradeReducer } from "../upgrades/v2.js";
+import { Todo as TodoV1 } from "../v1/module.js";
+
+it("upgrades v1 document to v2 and initializes title", () => {
+  const v1Doc = TodoV1.utils.createDocument();
+  v1Doc.state.global.todos = [{ id: "1", text: "Test", checked: false }];
+
+  const v2Doc = upgradeReducer(v1Doc);
+
+  // New field initialized
+  expect(v2Doc.state.global.title).toBe("");
+  // Existing data preserved
+  expect(v2Doc.state.global.todos).toEqual(v1Doc.state.global.todos);
+  // Both state slices migrated
+  expect(v2Doc.initialState.global.title).toBe("");
+});
+```
+
+## Common scenarios
+
+<AccordionGroup>
+  <Accordion title="Adding a new optional field">
+    Create v2 with the field added to the schema. In the upgrade reducer, set the field to `null` or an empty string. Old documents will carry the default; new documents populated via the UI will get real values.
+  </Accordion>
+  <Accordion title="Adding a new required field with a computed default">
+    Initialize the field from existing data in the upgrade reducer. For example, if you add a `totalItems: Int!` field, compute it from the existing `todos` array:
+
+    ```typescript
+    global: {
+      ...document.state.global,
+      totalItems: document.state.global.todos.length,
+    }
+    ```
+  </Accordion>
+  <Accordion title="Adding new operations">
+    New operations are only available in the new version module. V1 documents that have not been upgraded simply cannot dispatch those operations. Once upgraded, the v2 reducer handles them.
+  </Accordion>
+  <Accordion title="Changing reducer behavior without a schema change">
+    Create a new version with the same schema but a different reducer implementation. The upgrade reducer can be a no-op (return the document unchanged) — the important change is that new operations on the document will use the updated logic.
+  </Accordion>
+</AccordionGroup>
+
+## Best practices
+
+- **One version per breaking change.** Do not bundle multiple schema changes into a single version bump; you lose the ability to upgrade incrementally.
+- **Deprecate before removing.** Follow semantic versioning: mark operations or fields deprecated in one minor version, remove them in the next major.
+- **Document every upgrade.** Fill in the `description` field of each `UpgradeTransition`. This becomes your migration changelog.
+- **Never lose data.** Upgrade reducers must transform existing values; they must not drop them.
+- **Test upgrade chains.** If you have three versions, test the full v1 → v2 → v3 chain in addition to testing each step independently.

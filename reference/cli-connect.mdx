@@ -1,0 +1,303 @@
+---
+title: "ph-cli connect: Connect Studio commands"
+description: "Start, build, and preview Connect Studio locally. Use ph connect studio for development, ph connect build for production, ph connect preview to test."
+---
+
+`ph connect` groups three subcommands that cover the full lifecycle of Connect Studio: running a local dev server with hot reload (`studio`), producing an optimized production bundle (`build`), and serving that bundle for final testing before deployment (`preview`). If you run `ph connect` without a subcommand it defaults to `studio`.
+
+## Subcommands
+
+| Subcommand | Description |
+|---|---|
+| `studio` | Start a Connect Studio development server with hot reload |
+| `build` | Create a production build of Connect Studio |
+| `preview` | Serve a previously built Connect bundle for testing |
+
+---
+
+## `ph connect studio`
+
+Starts a local Connect Studio server for development. It provides a browser-based UI, loads your local and external packages, and supports hot module replacement.
+
+### Usage
+
+```bash
+ph connect studio [options]
+ph connect [options]   # defaults to studio
+```
+
+### Options
+
+<ParamField path="--port" type="number" default="3000">
+  Port to run the dev server on.
+</ParamField>
+
+<ParamField path="--base" type="string">
+  Base path for the app. Environment variable: `PH_CONNECT_BASE_PATH`.
+</ParamField>
+
+<ParamField path="--log-level" type="string" default="info">
+  Log level for the application. Environment variable: `PH_CONNECT_LOG_LEVEL`.
+</ParamField>
+
+<ParamField path="--packages" type="string">
+  Comma-separated list of package names to load. Environment variable: `PH_PACKAGES`.
+</ParamField>
+
+<ParamField path="--local-package" type="string">
+  Path to a local package to load during development. Environment variable: `PH_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--default-drives-url" type="string">
+  The default drives URL to use in Connect. Environment variable: `PH_CONNECT_DEFAULT_DRIVES_URL`.
+</ParamField>
+
+<ParamField path="--drive-preserve-strategy" type="string" default="preserve-by-url-and-detach">
+  The preservation strategy to use on default drives. Environment variable: `PH_CONNECT_DRIVES_PRESERVE_STRATEGY`.
+</ParamField>
+
+<ParamField path="--watch-timeout" type="number" default="300">
+  Number of milliseconds to wait before a file is considered changed. Environment variable: `PH_WATCH_TIMEOUT`.
+</ParamField>
+
+### Flags
+
+<ParamField path="--ignore-local" type="boolean">
+  Do not load local packages from the current project. Environment variable: `PH_DISABLE_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--force" type="boolean">
+  Force dependency pre-optimization regardless of whether dependencies have changed.
+</ParamField>
+
+<ParamField path="--debug" type="boolean">
+  Log all arguments passed to this command before running.
+</ParamField>
+
+<ParamField path="--host" type="boolean">
+  Expose the server to the network (bind to `0.0.0.0`).
+</ParamField>
+
+<ParamField path="--open" type="boolean">
+  Open a browser tab automatically on startup.
+</ParamField>
+
+<ParamField path="--cors" type="boolean">
+  Enable CORS on the dev server.
+</ParamField>
+
+<ParamField path="--strictPort" type="boolean">
+  Exit immediately if the specified port is already in use.
+</ParamField>
+
+<ParamField path="--print-urls" type="boolean" default="true">
+  Print the server URLs to stdout on startup.
+</ParamField>
+
+<ParamField path="--bind-cli-shortcuts" type="boolean" default="true">
+  Bind CLI keyboard shortcuts.
+</ParamField>
+
+<ParamField path="--help, -h" type="boolean">
+  Print usage information and exit.
+</ParamField>
+
+### Examples
+
+```bash
+# Start on the default port (3000)
+ph connect studio
+
+# Start on a custom port and open a browser tab
+ph connect studio --port 3005 --open
+
+# Point Connect at a specific Switchboard
+ph connect studio --default-drives-url http://localhost:4001
+
+# Load a published package
+ph connect studio --packages @powerhousedao/my-document-model
+```
+
+---
+
+## `ph connect build`
+
+Produces a production-optimized static bundle of Connect Studio with your local and external packages included. The output is written to `.ph/connect-build/dist/` by default.
+
+### Usage
+
+```bash
+ph connect build [options]
+```
+
+### Options
+
+<ParamField path="--outDir" type="string" default=".ph/connect-build/dist/">
+  Output directory for the production build.
+</ParamField>
+
+<ParamField path="--base" type="string">
+  Base path for the app. Environment variable: `PH_CONNECT_BASE_PATH`.
+</ParamField>
+
+<ParamField path="--log-level" type="string" default="info">
+  Log level for the build process. Environment variable: `PH_CONNECT_LOG_LEVEL`.
+</ParamField>
+
+<ParamField path="--packages" type="string">
+  Comma-separated list of package names to include in the build. Environment variable: `PH_PACKAGES`.
+</ParamField>
+
+<ParamField path="--local-package" type="string">
+  Path to a local package to include in the build. Environment variable: `PH_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--default-drives-url" type="string">
+  The default drives URL to embed in the build. Environment variable: `PH_CONNECT_DEFAULT_DRIVES_URL`.
+</ParamField>
+
+<ParamField path="--drive-preserve-strategy" type="string" default="preserve-by-url-and-detach">
+  The preservation strategy to use on default drives. Environment variable: `PH_CONNECT_DRIVES_PRESERVE_STRATEGY`.
+</ParamField>
+
+### Flags
+
+<ParamField path="--ignore-local" type="boolean">
+  Do not include local packages from the current project. Environment variable: `PH_DISABLE_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--force" type="boolean">
+  Force dependency pre-optimization regardless of whether dependencies have changed.
+</ParamField>
+
+<ParamField path="--debug" type="boolean">
+  Log all arguments passed to this command before running.
+</ParamField>
+
+<ParamField path="--help, -h" type="boolean">
+  Print usage information and exit.
+</ParamField>
+
+### Examples
+
+```bash
+# Standard production build
+ph connect build
+
+# Build to a custom output directory
+ph connect build --outDir ./dist/connect
+
+# Build with an external package bundled in
+ph connect build --packages @powerhousedao/my-document-model
+```
+
+---
+
+## `ph connect preview`
+
+Serves the bundle produced by `ph connect build` on a local HTTP server so you can verify the production build before deploying it.
+
+<Warning>
+  You must run `ph connect build` before running `ph connect preview`. The preview server serves static files from the build output directory and does not support hot reload.
+</Warning>
+
+### Usage
+
+```bash
+ph connect preview [options]
+```
+
+### Options
+
+<ParamField path="--port" type="number" default="4173">
+  Port to run the preview server on.
+</ParamField>
+
+<ParamField path="--outDir" type="string" default=".ph/connect-build/dist/">
+  Output directory to serve. Must match the `--outDir` used during build.
+</ParamField>
+
+<ParamField path="--base" type="string">
+  Base path for the app. Environment variable: `PH_CONNECT_BASE_PATH`.
+</ParamField>
+
+<ParamField path="--log-level" type="string" default="info">
+  Log level for the preview server. Environment variable: `PH_CONNECT_LOG_LEVEL`.
+</ParamField>
+
+<ParamField path="--packages" type="string">
+  Comma-separated list of package names to load. Environment variable: `PH_PACKAGES`.
+</ParamField>
+
+<ParamField path="--local-package" type="string">
+  Path to a local package to load. Environment variable: `PH_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--default-drives-url" type="string">
+  The default drives URL to use. Environment variable: `PH_CONNECT_DEFAULT_DRIVES_URL`.
+</ParamField>
+
+<ParamField path="--drive-preserve-strategy" type="string" default="preserve-by-url-and-detach">
+  The preservation strategy to use on default drives. Environment variable: `PH_CONNECT_DRIVES_PRESERVE_STRATEGY`.
+</ParamField>
+
+<ParamField path="--watch-timeout" type="number" default="300">
+  Number of milliseconds to wait before a file is considered changed. Environment variable: `PH_WATCH_TIMEOUT`.
+</ParamField>
+
+### Flags
+
+<ParamField path="--ignore-local" type="boolean">
+  Do not load local packages from the current project. Environment variable: `PH_DISABLE_LOCAL_PACKAGE`.
+</ParamField>
+
+<ParamField path="--force" type="boolean">
+  Force dependency pre-optimization regardless of whether dependencies have changed.
+</ParamField>
+
+<ParamField path="--debug" type="boolean">
+  Log all arguments passed to this command before running.
+</ParamField>
+
+<ParamField path="--host" type="boolean">
+  Expose the preview server to the network (bind to `0.0.0.0`).
+</ParamField>
+
+<ParamField path="--open" type="boolean">
+  Open a browser tab automatically on startup.
+</ParamField>
+
+<ParamField path="--cors" type="boolean">
+  Enable CORS on the preview server.
+</ParamField>
+
+<ParamField path="--strictPort" type="boolean">
+  Exit immediately if the specified port is already in use.
+</ParamField>
+
+<ParamField path="--print-urls" type="boolean" default="true">
+  Print the server URLs to stdout on startup.
+</ParamField>
+
+<ParamField path="--bind-cli-shortcuts" type="boolean" default="true">
+  Bind CLI keyboard shortcuts.
+</ParamField>
+
+<ParamField path="--help, -h" type="boolean">
+  Print usage information and exit.
+</ParamField>
+
+### Examples
+
+```bash
+# Build and then preview
+ph connect build
+ph connect preview
+
+# Preview a build from a custom output directory
+ph connect build --outDir ./dist/connect
+ph connect preview --outDir ./dist/connect
+
+# Preview on a custom port and open in the browser
+ph connect preview --port 5000 --open
+```

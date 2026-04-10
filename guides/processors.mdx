@@ -1,0 +1,232 @@
+---
+title: "Build processors to react to document changes"
+description: "Processors subscribe to document operation events and run server-side logic. Use them to index data, send notifications, or trigger workflows."
+---
+
+A processor is a server-side object that subscribes to document operation events and runs custom logic whenever a document changes. Every time an operation is committed to the document drive, Switchboard delivers the update to all registered processors whose filter matches that operation. Processors are the primary extension point for building read models, analytics pipelines, search indexes, notification systems, and any other workflow that needs to react to document activity.
+
+## What a processor is
+
+A processor implements the `IProcessor` interface exported from `@powerhousedao/reactor`:
+
+```typescript
+import type { IProcessor, OperationWithContext } from '@powerhousedao/reactor';
+
+export class MyProcessor implements IProcessor {
+  async onOperations(operations: OperationWithContext[]): Promise<void> {
+    // called whenever matching document operations are committed
+    for (const op of operations) {
+      console.log(op.documentId, op.scope, op.branch, op.operation.type);
+    }
+  }
+
+  async onDisconnect(): Promise<void> {
+    // called when the processor is removed or the drive disconnects
+  }
+}
+```
+
+The `onOperations` method receives an array of `OperationWithContext` objects — one per matching operation. Each item carries:
+
+- `documentId` — the document that changed
+- `documentType` — the document model type string
+- `branch` and `scope` — the operation context
+- `operation` — the operation record itself (type, input, index, hash, timestamp, resultingState)
+
+## The processor lifecycle
+
+<Steps>
+  <Step title="Registration">
+    A `ProcessorFactory` is registered with the `ProcessorManager` at startup. The factory is called once per drive, returning a list of `ProcessorRecord` objects — each pairing a processor instance with its filter.
+  </Step>
+  <Step title="Event subscription">
+    Switchboard evaluates each incoming operation against the registered filters. Matching operations are batched and delivered to the corresponding processor's `onOperations` method.
+  </Step>
+  <Step title="Execution">
+    Your `onOperations` implementation processes the delivered operations. When a drive disconnects or the processor is unregistered, `onDisconnect` is called so you can release resources.
+  </Step>
+</Steps>
+
+## Generating a processor
+
+Use `ph generate` to scaffold the processor files:
+
+```bash
+ph generate --processor MyProcessor
+```
+
+By default this generates an analytics processor. Specify `--processor-type` to choose a different type:
+
+```bash
+# Analytics processor (default)
+ph generate --processor MyAnalyticsProcessor --processor-type analytics
+
+# Relational DB processor
+ph generate --processor MyRelationalProcessor --processor-type relationalDb
+```
+
+Options accepted for processor generation:
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--processor <name>` | Processor name | — |
+| `--processor-type <type>` | `analytics` or `relationalDb` | `analytics` |
+| `--processor-apps <value>` | Target host app(s) | `switchboard` |
+| `--watch, -w` | Re-generate on file changes | — |
+
+The generator creates two files:
+
+```
+processors/
+├── index.ts                    # processorFactory export
+└── my-processor/
+    └── index.ts                # IProcessor implementation
+```
+
+<Note>
+`processors/index.ts` is only created if it does not already exist. If you already have a factory file, add your new processor to it manually.
+</Note>
+
+## IProcessor interface
+
+```typescript
+// from @powerhousedao/reactor (re-exported from @powerhousedao/shared/processors)
+interface IProcessor {
+  onOperations(operations: OperationWithContext[]): Promise<void>;
+  onDisconnect(): Promise<void>;
+}
+```
+
+## ProcessorFilter, ProcessorFactory, and ProcessorRecord
+
+These three types from `@powerhousedao/reactor` define how processors are wired to drives:
+
+```typescript
+// A filter that controls which operations reach a processor.
+// All fields are optional arrays — when provided, the operation must match
+// at least one value in each specified field. Undefined = match all.
+type ProcessorFilter = {
+  documentType?: string[];  // e.g. ["powerhouse/todo-list"]
+  scope?: string[];         // e.g. ["global"]
+  branch?: string[];        // e.g. ["main"]
+  documentId?: string[];    // e.g. specific document UUIDs
+};
+
+// Pairs a processor with its filter
+type ProcessorRecord = {
+  processor: IProcessor;
+  filter: ListenerFilter;
+};
+
+// Pairs a processor with its filter
+type ProcessorRecord = {
+  processor: IProcessor;
+  filter: ProcessorFilter;
+  startFrom?: "beginning" | "current";
+};
+
+// Called once per drive header; returns processors to register for that drive
+type ProcessorFactory = (
+  driveHeader: PHDocumentHeader,
+  processorApp?: ProcessorApp,
+) => Promise<ProcessorRecord[]> | ProcessorRecord[];
+```
+
+Filter fields are evaluated with `AND` across fields and `OR` within a field's array. All fields are optional — omitting a field matches all values:
+
+```typescript
+const filter: ProcessorFilter = {
+  documentType: ['powerhouse/todo-list', 'powerhouse/budget'],  // matches either type
+  scope: ['global'],    // only global scope
+  branch: ['main'],     // only main branch
+  // documentId omitted → matches any document
+};
+```
+
+## The generated processorFactory
+
+The generated `processors/index.ts` exports a curried factory function conforming to `ProcessorFactoryBuilder`:
+
+```typescript
+import type { ProcessorFactoryBuilder } from '@powerhousedao/reactor';
+import { MyProcessor } from './my-processor/index.js';
+
+export const processorFactory: ProcessorFactoryBuilder =
+  (hostModule) => async (driveHeader) => {
+    return [
+      {
+        processor: new MyProcessor(hostModule.analyticsStore),
+        filter: {
+          documentType: ['powerhouse/my-document-type'],
+          scope: ['global'],
+          branch: ['main'],
+        },
+        startFrom: 'beginning',
+      },
+    ];
+  };
+```
+
+The outer function `(hostModule) => ProcessorFactory` is called once at startup and receives the host application module (containing `analyticsStore`, `relationalDb`, etc.). The inner factory is called once per drive and returns the processor records for that drive.
+
+## Implementing onOperations
+
+Inside `onOperations`, iterate over the delivered operations:
+
+```typescript
+async onOperations(operations: OperationWithContext[]): Promise<void> {
+  for (const op of operations) {
+    // op.documentId, op.documentType, op.scope, op.branch available
+    // op.operation has: type, input, index, hash, timestampUtcMs, resultingState
+    if (op.operation.type === 'ADD_TODO_ITEM') {
+      const input = op.operation.input as AddTodoItemInput;
+      // index data, write to analytics store, etc.
+    }
+  }
+}
+```
+
+<Tip>
+On the first operation of a strand (`operation.index === 0`), clear any existing derived data for that document source so you do not accumulate duplicate entries when a document is replayed.
+</Tip>
+
+## How processors run in Switchboard
+
+Switchboard is the server-side host for processors. When you start it, it loads your local package (including `processors/index.ts`), registers the factory with the `ProcessorManager`, and calls the factory for each drive on startup.
+
+```bash
+# Start Switchboard with local package loaded
+ph switchboard --dev
+
+# Or via ph vetra, which starts both Switchboard and Connect Studio
+ph vetra --watch
+```
+
+You can also run Switchboard as a standalone service:
+
+```bash
+ph switchboard --port 4001
+```
+
+## ProcessorManager registration
+
+`ProcessorManager` (exported from `@powerhousedao/reactor`) manages the lifecycle of all processor instances. In custom deployments, you register factories programmatically:
+
+```typescript
+import { ProcessorManager } from '@powerhousedao/reactor';
+
+const manager = new ProcessorManager();
+
+manager.register(processorFactory(module));
+```
+
+In standard Vetra or Switchboard deployments, the host application handles registration automatically when it discovers your `processorFactory` export.
+
+<CardGroup cols={2}>
+  <Card title="Analytics processors" href="/guides/analytics-processor">
+    Track time-series metrics from document operations using the analytics engine.
+  </Card>
+  <Card title="Relational DB processors" href="/guides/relational-db-processor">
+    Maintain a queryable SQL view of your document state with auto-migration.
+  </Card>
+</CardGroup>

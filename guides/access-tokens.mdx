@@ -1,0 +1,131 @@
+---
+title: "Generate bearer tokens for API authentication"
+description: "Use ph access-token to generate JWT bearer tokens from your CLI identity. Pass these tokens to Switchboard's GraphQL API to authenticate requests."
+---
+
+`ph access-token` signs a JWT using your CLI's private key and prints it to stdout. You can pipe the output directly into a `curl` command, store it in an environment variable, or use it in any HTTP client that accepts `Authorization: Bearer` headers. No network request is made during token generation — everything happens locally using your stored keypair.
+
+## Prerequisites
+
+You need a CLI keypair before you can generate tokens. If you haven't already, run:
+
+```bash
+ph login
+```
+
+This generates `~/.ph/.keypair.json` and optionally links your Ethereum address via Renown. Linking an Ethereum address is not required to generate a token, but Switchboard instances with `AUTH_ENABLED=true` will use the address embedded in the token to determine your role.
+
+See [Set up your Powerhouse CLI identity](/guides/identity-login) for the full login walkthrough.
+
+## Generate a token
+
+```bash
+ph access-token
+```
+
+Token metadata (your DID, linked address, and expiry) is printed to stderr. The token itself is printed to stdout, which makes it easy to capture in a variable or pipe to another command.
+
+## Token expiry
+
+By default, tokens expire after 7 days. Use `--expiry` to change the duration:
+
+```bash
+# 24-hour token
+ph access-token --expiry 24h
+
+# 1-hour token
+ph access-token --expiry 1h
+
+# Exact seconds
+ph access-token --expiry 3600s
+
+# Explicit days
+ph access-token --expiry 1d
+```
+
+Accepted formats: `Nd` (days), `Nh` (hours), `Ns` or `N` (seconds).
+
+## Audience restriction
+
+Use `--audience` to bind a token to a specific API endpoint. Switchboard verifies the `aud` claim if it is set, so a token generated for one instance cannot be replayed against another:
+
+```bash
+ph access-token --audience https://switchboard.example.com
+```
+
+## Token payload
+
+The generated JWT contains these standard claims:
+
+| Claim | Value |
+|-------|-------|
+| `iss` | Your CLI's DID (`did:key:z6Mk...`) |
+| `sub` | Your CLI's DID |
+| `exp` | Unix timestamp of expiry |
+| `aud` | Audience URL (only present when `--audience` is set) |
+
+The credential subject embedded in the token also carries `chainId`, `networkId`, and `address` — the Ethereum address you linked during `ph login`. Switchboard reads the address to look up your role.
+
+## Use the token with curl
+
+<CodeGroup>
+
+```bash One-liner
+TOKEN=$(ph access-token)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:4001/graphql
+```
+
+```bash GraphQL POST request
+TOKEN=$(ph access-token --expiry 1d)
+
+curl -X POST http://localhost:4001/graphql \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"query": "{ drives { id name } }"}'
+```
+
+```bash Export as environment variable
+export PH_ACCESS_TOKEN=$(ph access-token)
+
+curl -H "Authorization: Bearer $PH_ACCESS_TOKEN" \
+     http://localhost:4001/graphql
+```
+
+</CodeGroup>
+
+## Scripting tips
+
+Because token metadata goes to stderr and the token itself goes to stdout, you can safely capture the token in a variable without any extra parsing:
+
+```bash
+#!/usr/bin/env bash
+
+TOKEN=$(ph access-token --expiry 1h --audience https://switchboard.example.com)
+
+curl -s -X POST https://switchboard.example.com/graphql \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"query": "{ drives { id name } }"}' | jq .
+```
+
+<Tip>
+  For CI/CD pipelines, store `~/.ph/.keypair.json` as a secret and restore it before running `ph access-token`. The keypair file is all that is needed to generate tokens — no interactive browser step required.
+</Tip>
+
+## Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--expiry <duration>` | `7d` | Token lifetime. Accepts `Nd`, `Nh`, `Ns`, or plain seconds. |
+| `--audience <url>` | _(none)_ | Binds the token to a specific API URL via the `aud` JWT claim. |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Configure authorization" icon="shield" href="/guides/authorization">
+    Assign Ethereum addresses to roles on Switchboard so your tokens are accepted with the right permissions
+  </Card>
+  <Card title="CLI identity setup" icon="user" href="/guides/identity-login">
+    Set up or inspect your CLI keypair and Renown credentials
+  </Card>
+</CardGroup>

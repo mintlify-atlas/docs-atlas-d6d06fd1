@@ -1,0 +1,189 @@
+---
+title: "ph-cli generate: scaffold code from document models"
+description: "Generate TypeScript types, editors, processors, subgraphs, and apps from a document model file. Supports watch mode and custom output paths."
+---
+
+`ph generate` reads one or more document model files and produces TypeScript source code for the components you specify: types and reducers, React editors, analytics or relational-DB processors, GraphQL subgraphs, and full application scaffolds. You can point it at a file path directly as a positional argument or use the `--file` option. Run it once for an initial scaffold, then use `--watch` during development to regenerate automatically whenever the model changes.
+
+## Usage
+
+```bash
+ph generate [document-model-file-path] [options]
+```
+
+## Arguments
+
+<ParamField path="document-model-file-path" type="string">
+  Path to the document model file. You can pass this as a positional argument instead of using `--file`.
+</ParamField>
+
+## Options
+
+<ParamField path="--file" type="string">
+  Path to the document model file. Equivalent to the positional argument.
+</ParamField>
+
+<ParamField path="--editor" type="string">
+  Name of the editor to generate.
+</ParamField>
+
+<ParamField path="--editor-id" type="string">
+  Explicit ID to assign to the generated editor.
+</ParamField>
+
+<ParamField path="--editor-dir-name" type="string">
+  Directory name to use for the generated editor. Defaults to the editor name in kebab-case.
+</ParamField>
+
+<ParamField path="--document-type" type="string">
+  Document type for the generated editor.
+</ParamField>
+
+<ParamField path="--document-types" type="string" deprecated>
+  Comma-separated list of document types for the generated editor. Deprecated — generated editor code is not set up to handle multiple document types. Use `--document-type` instead.
+</ParamField>
+
+<ParamField path="--app" type="string">
+  Name of the app to generate.
+</ParamField>
+
+<ParamField path="--app-id" type="string">
+  Explicit ID to assign to the generated app.
+</ParamField>
+
+<ParamField path="--app-dir-name" type="string">
+  Directory name to use for the generated app. Defaults to the app name in kebab-case.
+</ParamField>
+
+<ParamField path="--processor" type="string">
+  Name of the processor to generate.
+</ParamField>
+
+<ParamField path="--processor-type" type="string" default="analytics">
+  Whether to generate an analytics processor or a relational DB processor. Accepted values: `analytics`, `relationalDb`.
+</ParamField>
+
+<ParamField path="--processor-apps" type="string" default="switchboard">
+  The apps where the generated processor will run.
+</ParamField>
+
+<ParamField path="--subgraph" type="string">
+  Name of the subgraph to generate.
+</ParamField>
+
+<ParamField path="--import-script" type="string">
+  Name of the import script to generate.
+</ParamField>
+
+<ParamField path="--allowed-document-types" type="string">
+  Comma-separated list of supported document types for a generated app.
+</ParamField>
+
+<ParamField path="--migration-file" type="string">
+  Path to the migration file to generate.
+</ParamField>
+
+<ParamField path="--schema-file" type="string" default="./schema.ts">
+  Path to the output schema file.
+</ParamField>
+
+## Flags
+
+<ParamField path="--disable-drag-and-drop" type="boolean">
+  Disable drag-and-drop in the generated app.
+</ParamField>
+
+<ParamField path="--force, -f" type="boolean">
+  Overwrite existing operation reducers.
+</ParamField>
+
+<ParamField path="--logs" type="boolean">
+  Show additional logging information during generation.
+</ParamField>
+
+<ParamField path="--watch, -w" type="boolean">
+  Watch the document model file for changes and regenerate automatically.
+</ParamField>
+
+<ParamField path="--skip-format, -sf" type="boolean">
+  Skip formatting the generated code with Prettier.
+</ParamField>
+
+<ParamField path="--use-versioning" type="boolean" default="true">
+  Allow upgrading document models with versioning support.
+</ParamField>
+
+<ParamField path="--migrate-legacy" type="boolean" default="false">
+  Migrate existing legacy document model code to the versioned structure. Implies `--use-versioning`.
+</ParamField>
+
+<ParamField path="--debug" type="boolean">
+  Log all arguments passed to this command before running.
+</ParamField>
+
+<ParamField path="--help, -h" type="boolean">
+  Print usage information and exit.
+</ParamField>
+
+## Examples
+
+### Generate TypeScript types from a document model
+
+```bash
+ph generate ./document-models/budget-statement.phdm.zip
+```
+
+### Generate a React editor
+
+```bash
+ph generate \
+  --file ./document-models/budget-statement.phdm.zip \
+  --editor BudgetStatementEditor \
+  --document-type powerhouse/budget-statement
+```
+
+### Generate an analytics processor
+
+```bash
+ph generate \
+  --file ./document-models/budget-statement.phdm.zip \
+  --processor BudgetStatementProcessor \
+  --processor-type analytics
+```
+
+### Generate a relational DB processor
+
+```bash
+ph generate \
+  --file ./document-models/budget-statement.phdm.zip \
+  --processor BudgetStatementProcessor \
+  --processor-type relational-db
+```
+
+### Generate a subgraph
+
+```bash
+ph generate \
+  --file ./document-models/budget-statement.phdm.zip \
+  --subgraph BudgetStatementSubgraph
+```
+
+### Watch mode
+
+Use `--watch` during active development to regenerate code whenever the document model file changes:
+
+```bash
+ph generate --file ./document-models/budget-statement.phdm.zip --watch
+```
+
+<Tip>
+  Combine `--watch` with `ph vetra` running in a separate terminal so that regenerated code is picked up by the live dev server automatically.
+</Tip>
+
+### Force-overwrite reducers
+
+If you have already implemented reducers and want to regenerate the scaffolding without losing your changes, omit `--force`. Pass it only when you intentionally want to reset reducer implementations:
+
+```bash
+ph generate --file ./model.phdm.zip --force
+```

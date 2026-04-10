@@ -1,0 +1,181 @@
+---
+title: "Environment variables: Switchboard, Connect, and CLI"
+description: "Complete reference for all environment variables used by Switchboard, Connect, and ph-cli. Covers ports, database URLs, authentication, and packages."
+---
+
+Powerhouse components read configuration from environment variables at startup. You can set them in a `.env` file at the project root, export them in your shell, or pass them inline when launching a command. Environment variables always take precedence over values in `powerhouse.config.json`, which makes them the right choice for secrets, deployment-specific overrides, and CI/CD pipelines.
+
+The sections below are grouped by the component that reads each variable. Variables shared across components (such as `PH_PACKAGES`) appear in the section where they are most commonly used but work the same way everywhere.
+
+## CLI (`ph-cli`)
+
+These variables control behavior across `ph connect studio`, `ph connect build`, `ph connect preview`, `ph switchboard`, `ph vetra`, and `ph login`.
+
+| Variable | Description | Default |
+|---|---|---|
+| `PH_CONNECT_BASE_PATH` | Base path for the Connect app. Equivalent to passing `--base`. | — |
+| `PH_CONNECT_LOG_LEVEL` | Log verbosity for Connect. Accepted values: `verbose`, `debug`, `info`, `warn`, `error`. | `info` |
+| `PH_PACKAGES` | Comma-separated list of package names to load at runtime. Equivalent to `--packages`. | — |
+| `PH_LOCAL_PACKAGE` | Path to a local package to load during development. Equivalent to `--local-package`. | — |
+| `PH_DISABLE_LOCAL_PACKAGE` | When set, skips loading local packages from the project. Equivalent to `--ignore-local`. | — |
+| `PH_CONNECT_DEFAULT_DRIVES_URL` | Default drives URL to connect to in Connect. Equivalent to `--default-drives-url`. | — |
+| `PH_CONNECT_DRIVES_PRESERVE_STRATEGY` | Preservation strategy for default drives. Accepted values: `preserve-all`, `preserve-by-url-and-detach`. | `preserve-by-url-and-detach` |
+| `PH_WATCH_TIMEOUT` | Milliseconds to wait before a file change is considered stable. Equivalent to `--watch-timeout`. | `300` |
+| `PH_CONNECT_RENOWN_URL` | Renown server URL used by `ph login` for Ethereum wallet authentication. | `https://www.renown.id` |
+| `PH_REGISTRY_URL` | Registry URL used by `ph install` when no `--registry` flag is given and no `packageRegistryUrl` is set in `powerhouse.config.json`. | `https://registry.prod.vetra.io` |
+| `PH_REGISTRY_PACKAGES` | Comma-separated list of package names to install from the registry. Overrides the `packages` array in `powerhouse.config.json`. | — |
+
+<Note>
+  `PH_PACKAGES` is read at runtime to load packages dynamically. It is separate from the `packages` array in `powerhouse.config.json`, which records installed packages. You can use both together.
+</Note>
+
+## Connect app
+
+These variables control the Connect web application. Set them in `.env` at your project root or pass them as build-time variables when building Connect for deployment.
+
+### App configuration
+
+| Variable | Description | Default |
+|---|---|---|
+| `PH_CONNECT_DEFAULT_DRIVES_URL` | Pre-configure a default drive URL so Connect connects to it on first load. | — |
+| `PH_CONNECT_DRIVES_PRESERVE_STRATEGY` | How to handle default drives on startup. | — |
+| `PH_CONNECT_BASE_PATH` | URL base path for the app when hosted under a sub-path. | — |
+| `PH_CONNECT_ENABLED_EDITORS` | Comma-separated list of editor IDs to enable. Use `*` to enable all. | `*` |
+| `PH_CONNECT_DISABLED_EDITORS` | Comma-separated list of editor IDs to disable. | — |
+| `PH_CONNECT_STUDIO_MODE` | Enable studio mode in Connect. | `false` |
+
+### Drive visibility
+
+| Variable | Description | Default |
+|---|---|---|
+| `PH_CONNECT_PUBLIC_DRIVES_ENABLED` | Show the public drives section. | `true` |
+| `PH_CONNECT_CLOUD_DRIVES_ENABLED` | Show the cloud drives section. | `true` |
+| `PH_CONNECT_LOCAL_DRIVES_ENABLED` | Show the local drives section. | `true` |
+| `PH_CONNECT_DISABLE_ADD_PUBLIC_DRIVES` | Hide the button to add a new public drive. | `false` |
+| `PH_CONNECT_DISABLE_ADD_CLOUD_DRIVES` | Hide the button to add a new cloud drive. | `false` |
+| `PH_CONNECT_DISABLE_ADD_LOCAL_DRIVES` | Hide the button to add a new local drive. | `false` |
+| `PH_CONNECT_DISABLE_DELETE_PUBLIC_DRIVES` | Prevent users from deleting public drives. | `false` |
+| `PH_CONNECT_DISABLE_DELETE_CLOUD_DRIVES` | Prevent users from deleting cloud drives. | `false` |
+| `PH_CONNECT_DISABLE_DELETE_LOCAL_DRIVES` | Prevent users from deleting local drives. | `false` |
+
+### Authentication (Connect)
+
+| Variable | Description | Default |
+|---|---|---|
+| `PH_CONNECT_RENOWN_URL` | Renown server URL for wallet-based authentication. | `https://www.renown.id` |
+| `PH_CONNECT_RENOWN_NETWORK_ID` | EIP network identifier. | `eip155` |
+| `PH_CONNECT_RENOWN_CHAIN_ID` | Chain ID for Renown authentication. | `1` |
+
+### Error tracking (Connect)
+
+| Variable | Description | Default |
+|---|---|---|
+| `PH_CONNECT_SENTRY_DSN` | Sentry DSN for error reporting in Connect. | — |
+| `PH_CONNECT_SENTRY_ENV` | Sentry environment label (e.g. `prod`, `staging`). | `prod` |
+| `PH_CONNECT_SENTRY_TRACING_ENABLED` | Enable Sentry performance tracing. | `false` |
+
+### Analytics (Connect)
+
+| Variable | Description | Default |
+|---|---|---|
+| `PH_CONNECT_ANALYTICS_DATABASE_NAME` | Name of the local analytics database. | — |
+| `PH_CONNECT_ANALYTICS_DATABASE_WORKER_DISABLED` | Disable the background analytics database worker. | `true` |
+| `PH_CONNECT_DIFF_ANALYTICS_ENABLED` | Enable document diff analytics. | `false` |
+| `PH_CONNECT_DRIVE_ANALYTICS_ENABLED` | Enable drive-level analytics. | `true` |
+
+## Switchboard
+
+Switchboard reads these variables when it starts. You can set them in `apps/switchboard/.env` for local development or inject them at deployment time.
+
+### Server
+
+| Variable | Description | Default |
+|---|---|---|
+| `PORT` | Port the Switchboard GraphQL server listens on. | `4001` |
+| `PH_SWITCHBOARD_PORT` | Alternative port variable (read alongside `PORT`). | `4001` |
+| `PH_SWITCHBOARD_API_ORIGIN` | Allowed CORS origin for the API. | `http://localhost:3000` |
+
+### Database and storage
+
+| Variable | Description | Default |
+|---|---|---|
+| `DATABASE_URL` | Database connection string. Pass a PostgreSQL URL for persistent storage; otherwise Switchboard uses PGlite at this path. | `./.ph/drive-storage` |
+| `PH_REACTOR_DATABASE_URL` | PostgreSQL URL that takes precedence over `DATABASE_URL`. Use this in production to be explicit about the PostgreSQL backend. | — |
+| `PH_SWITCHBOARD_DATABASE_URL` | Alternative database URL variable specific to the Switchboard process. | — |
+| `REDIS_URL` | Redis connection URL for caching. | — |
+| `REDIS_TLS_URL` | Redis TLS connection URL. Takes precedence over `REDIS_URL` when set. | — |
+| `PH_SWITCHBOARD_REDIS_URL` | Alternative Redis URL variable specific to the Switchboard process. | — |
+
+The migration system checks for a PostgreSQL URL in this order:
+
+1. `PH_REACTOR_DATABASE_URL`
+2. `DATABASE_URL`
+3. `switchboard.database.url` in `powerhouse.config.json`
+
+<Warning>
+  If none of these resolve to a PostgreSQL URL, migrations are skipped and Switchboard uses PGlite (an in-process SQLite-compatible engine). PGlite is suitable for local development but not for production deployments where data must survive restarts.
+</Warning>
+
+### Authentication (Switchboard)
+
+| Variable | Description | Default |
+|---|---|---|
+| `PH_SWITCHBOARD_AUTH_ENABLED` | Require authentication for all Switchboard API requests. | — |
+| `SWITCHBOARD_AUTH_ENABLED` | Alternative auth-enabled flag (legacy naming). | — |
+| `PH_SWITCHBOARD_ADMINS_LIST` | Comma-separated Ethereum addresses with admin access. | — |
+| `PH_SWITCHBOARD_USERS_LIST` | Comma-separated Ethereum addresses with standard user access. | — |
+| `PH_SWITCHBOARD_GUESTS_LIST` | Comma-separated Ethereum addresses with guest (read-only) access. | — |
+| `SWITCHBOARD_AUTH_ADMINS` | Alternative admins list variable (legacy naming). | — |
+| `SWITCHBOARD_AUTH_USERS` | Alternative users list variable (legacy naming). | — |
+| `SWITCHBOARD_AUTH_GUESTS` | Alternative guests list variable (legacy naming). | — |
+| `PH_SWITCHBOARD_JWT_SECRET` | Secret used to sign JWT tokens issued by Switchboard. | — |
+| `PH_PACKAGES` | Comma-separated list of package names for Switchboard to load at startup. | — |
+
+<Note>
+  Ethereum addresses in the auth lists are compared case-insensitively. You can mix checksummed and lowercase addresses freely.
+</Note>
+
+### Observability
+
+| Variable | Description | Default |
+|---|---|---|
+| `SENTRY_DSN` | Sentry DSN for server-side error tracking in Switchboard. | — |
+| `SENTRY_ENV` | Sentry environment label. | — |
+| `PYROSCOPE_SERVER_ADDRESS` | Address of the Pyroscope server for continuous profiling. | — |
+
+### Feature flags
+
+| Variable | Description | Default |
+|---|---|---|
+| `FEATURE_REACTORV2_ENABLED` | Enable the Reactor v2 subgraph feature. | `false` |
+
+## Complete `.env` example (Switchboard)
+
+The following shows a production-ready Switchboard environment configuration:
+
+```bash
+# Server
+PORT=4001
+PH_SWITCHBOARD_API_ORIGIN=https://app.example.com
+
+# Database (PostgreSQL)
+DATABASE_URL=postgresql://postgres:password@db:5432/switchboard
+PH_REACTOR_DATABASE_URL=postgresql://postgres:password@db:5432/switchboard
+
+# Redis
+REDIS_URL=redis://redis:6379
+
+# Authentication
+PH_SWITCHBOARD_AUTH_ENABLED=true
+PH_SWITCHBOARD_ADMINS_LIST=0x1AD3d72e54Fb0eB46e87F82f77B284FC8a66b16C
+PH_SWITCHBOARD_USERS_LIST=0xabc123...,0xdef456...
+PH_SWITCHBOARD_GUESTS_LIST=0x789abc...
+PH_SWITCHBOARD_JWT_SECRET=a-long-random-secret-value
+
+# Packages
+PH_PACKAGES=@sky-ph/atlas,@my-org/my-package
+
+# Error tracking
+SENTRY_DSN=https://abc123@sentry.io/123
+SENTRY_ENV=production
+```

@@ -1,0 +1,224 @@
+---
+title: "Define your document model schema with GraphQL SDL"
+description: "Specify your document's state shape and operations using GraphQL SDL. Powerhouse uses your schema to generate all TypeScript types and reducer stubs."
+---
+
+The schema is the single source of truth for a document model. You write it in GraphQL Schema Definition Language (SDL) and Powerhouse uses it to generate every TypeScript interface, action creator, and reducer stub in your project. Getting the schema right before touching any implementation code saves significant rework later, because the generated types enforce the contract at compile time.
+
+## GraphQL SDL in Powerhouse
+
+Powerhouse uses GraphQL SDL as a machine-readable specification language — not as an API query layer. You define:
+
+- **`type` blocks** to describe the shape of your state.
+- **`input` blocks** to describe the payload each operation accepts.
+
+The document model generator reads these definitions and emits typed TypeScript code. No GraphQL server or resolver is involved at this stage.
+
+## State schema
+
+The state schema describes the data your document holds. You define one root state type (by convention named `<ModelName>State`) that contains all the fields your document needs.
+
+### Basic example: TodoList
+
+```graphql
+# The root state of a TodoList document
+type TodoListState {
+  items: [TodoItem!]!
+}
+
+# A single to-do item
+type TodoItem {
+  id: OID!
+  text: String!
+  checked: Boolean!
+}
+```
+
+### Advanced example: with computed statistics
+
+```graphql
+type TodoListState {
+  items: [TodoItem!]!
+  stats: TodoListStats!   # derived/computed state
+}
+
+type TodoItem {
+  id: OID!
+  text: String!
+  checked: Boolean!
+}
+
+type TodoListStats {
+  total: Int!
+  checked: Int!
+  unchecked: Int!
+}
+```
+
+### Built-in scalar types
+
+| Scalar | Description |
+|---|---|
+| `String` | UTF-8 character sequence |
+| `Int` | Signed 32-bit integer |
+| `Float` | Double-precision float |
+| `Boolean` | `true` or `false` |
+| `ID` | Unique identifier, serialized as a string |
+| `OID` | **Powerhouse custom scalar.** Object ID for document model entities. Use with `generateId()` in your reducer. |
+
+### Non-null and list modifiers
+
+- Add `!` after a type to make it non-null: `String!`
+- Wrap in `[]` to define a list: `[TodoItem]`
+- Combine both: `[TodoItem!]!` means a non-null list where every element is also non-null
+
+<Tip>
+  Use `[TodoItem!]!` for collections that always exist and always contain valid items. An empty list `[]` is a valid value; `null` is not.
+</Tip>
+
+## Operations schema
+
+Operations describe how the document can be mutated. Each operation has a name (in `SCREAMING_SNAKE_CASE`) and an `input` type that specifies its required and optional fields.
+
+Organize operations into **modules** — logical groups that correspond to the reducers you will implement. For a `TodoList`, you might have a `todos` module:
+
+```graphql
+# ADD_TODO_ITEM — adds a new item to the list
+input AddTodoItemInput {
+  text: String!
+  # id is intentionally omitted; the reducer generates it via generateId()
+}
+
+# UPDATE_TODO_ITEM — modifies text or checked status
+input UpdateTodoItemInput {
+  id: OID!
+  text: String       # optional: only update if provided
+  checked: Boolean   # optional: only update if provided
+}
+
+# DELETE_TODO_ITEM — removes an item by id
+input DeleteTodoItemInput {
+  id: OID!
+}
+```
+
+<Note>
+  Optional fields (no `!`) allow partial updates. In your reducer you use the nullish coalescing operator `??` to apply only the fields the caller provides.
+</Note>
+
+### Naming conventions
+
+Follow `VERB_NOUN` or `VERB_NOUN_SUBJECT` for operation names and `<VerbNounInput>` for the corresponding input type:
+
+| Operation | Input type |
+|---|---|
+| `ADD_TODO_ITEM` | `AddTodoItemInput` |
+| `UPDATE_TODO_ITEM` | `UpdateTodoItemInput` |
+| `DELETE_TODO_ITEM` | `DeleteTodoItemInput` |
+| `ASSIGN_TASK_TO_USER` | `AssignTaskToUserInput` |
+
+## Schema file structure
+
+After running `ph generate`, your project contains two schema-related files under `document-models/<your-model-name>/`:
+
+```
+document-models/
+└── todo-list/
+    ├── todo-list.json    ← full parsed spec (document type, metadata, schema, operations)
+    ├── schema.graphql    ← human-readable SDL reference (do not edit)
+    └── gen/
+        ├── types.ts      ← TypeScript interfaces for state + input types
+        ├── creators.ts   ← action creator functions
+        └── reducer.ts    ← reducer interface (implemented in src/)
+```
+
+<Warning>
+  Never edit files inside `gen/`. They are overwritten every time you regenerate. Put all custom logic in `src/reducers/`.
+</Warning>
+
+## The generate command
+
+Once your schema is ready, run `ph generate` to produce all typed code:
+
+<CodeGroup>
+
+```bash from a .phd file (Connect export)
+ph generate TodoList.phd
+```
+
+```bash from a .phdm.zip file
+ph generate TodoList.phdm.zip
+```
+
+```bash with watch mode (re-generate on file change)
+ph generate TodoList.phd --watch
+```
+
+</CodeGroup>
+
+The `--file` flag is an explicit alternative to passing the path as the first argument:
+
+```bash
+ph generate --file path/to/TodoList.phd
+```
+
+After generation, navigate to `document-models/todo-list/src/reducers/` and implement the stub functions. The generated `TodoListTodosOperations` type in `gen/todos/operations.ts` tells you exactly which methods you need to fill in.
+
+## Complete example walk-through
+
+Here is the full schema for the `TodoList` document model in one place, combining state and operations:
+
+<CodeGroup>
+
+```graphql state schema
+# document-models/todo-list/schema.graphql (state section)
+
+type TodoListState {
+  items: [TodoItem!]!
+}
+
+type TodoItem {
+  id: OID!
+  text: String!
+  checked: Boolean!
+}
+```
+
+```graphql operations schema (todos module)
+# document-models/todo-list/schema.graphql (operations section)
+
+input AddTodoItemInput {
+  text: String!
+}
+
+input UpdateTodoItemInput {
+  id: OID!
+  text: String
+  checked: Boolean
+}
+
+input DeleteTodoItemInput {
+  id: OID!
+}
+```
+
+</CodeGroup>
+
+Running `ph generate` on this schema produces the `TodoListState`, `TodoItem`, `AddTodoItemInput`, `UpdateTodoItemInput`, and `DeleteTodoItemInput` TypeScript interfaces, plus action creators like `addTodoItem()`, `updateTodoItem()`, and `deleteTodoItem()`.
+
+## Best practices
+
+<Steps>
+  <Step title="Start simple, iterate">
+    Define the minimum fields you need for the first working version. Adding fields later is straightforward; removing them requires a versioned migration.
+  </Step>
+  <Step title="Use non-null for required data">
+    Mark fields `!` when they must always have a value. This prevents `null` from slipping into state and makes reducer logic simpler.
+  </Step>
+  <Step title="Keep operations atomic">
+    Each operation should represent one distinct user intent. Prefer `UPDATE_TODO_ITEM` with optional fields over separate `SET_TODO_TEXT` and `TOGGLE_TODO_CHECKED` operations if they are always updated together in your UI.
+  </Step>
+  <Step title="Omit IDs from create inputs">
+    Never ask callers to supply IDs for new entities. Generate them in the reducer using `generateId()` from `document-model/core`. This ensures consistent, collision-free IDs regardless of which client dispatches the operation.
+  </Step>
+</Steps>
